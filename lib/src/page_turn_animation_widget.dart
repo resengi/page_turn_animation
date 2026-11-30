@@ -1,6 +1,6 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import 'page_turn_direction.dart';
 import 'page_turn_edge.dart';
@@ -8,120 +8,41 @@ import 'page_turn_inputs.dart';
 import 'page_turn_painter.dart';
 import 'page_turn_style.dart';
 
-/// A widget that displays a realistic page turn animation effect on a captured image.
+/// Draws one page turn of [image], driven by [animation].
 ///
-/// This widget creates a 3D page curl effect that simulates turning a physical page.
-/// It requires a [ui.Image] (typically captured from a widget using [RenderRepaintBoundary])
-/// and an [Animation] to drive the effect.
-///
-/// ## Basic Usage
-///
-/// ```dart
-/// // In your animation setup:
-/// late AnimationController _controller;
-/// ui.Image? _capturedImage;
-///
-/// // Capture the widget to animate:
-/// Future<void> captureWidget() async {
-///   final boundary = _repaintKey.currentContext!.findRenderObject()
-///       as RenderRepaintBoundary;
-///   _capturedImage = await boundary.toImage(pixelRatio: 3.0);
-/// }
-///
-/// // In your build method:
-/// PageTurnAnimation(
-///   image: _capturedImage!,
-///   animation: _controller,
-///   direction: PageTurnDirection.forward,
-/// )
-/// ```
-///
-/// ## Animation Stack Pattern
-///
-/// For smooth transitions, use a stack with the destination content beneath:
+/// The page turns over [edge] from flat onto the surface at
+/// [completionAngle], with [backImage] or the style's background colour on
+/// its back. It is drawn over what lies under the widget, so put the content
+/// it turns away from, or comes back over, under it in a [Stack]:
 ///
 /// ```dart
 /// Stack(
 ///   children: [
-///     // Layer 1: The destination content (always visible)
-///     Positioned.fill(child: destinationWidget),
-///
-///     // Layer 2: The page turn animation (animates away)
+///     Positioned.fill(child: nextPage),
 ///     PageTurnAnimation(
 ///       image: currentPageImage,
-///       animation: curvedAnimation,
+///       animation: controller,
 ///       direction: PageTurnDirection.forward,
 ///     ),
 ///   ],
 /// )
 /// ```
 ///
-/// ## Edge Selection
-///
-/// Use the [edge] parameter to control which edge the page curls over:
-///
-/// ```dart
-/// // A book read left to right (curls over its left edge, the spine)
-/// PageTurnAnimation(
-///   image: image,
-///   animation: controller,
-///   direction: PageTurnDirection.forward,
-///   edge: PageTurnEdge.left,
-/// )
-///
-/// // A wall calendar (curls up over the top edge)
-/// PageTurnAnimation(
-///   image: image,
-///   animation: controller,
-///   direction: PageTurnDirection.forward,
-///   edge: PageTurnEdge.top,
-/// )
-/// ```
-///
-/// ## Customization
-///
-/// Use [PageTurnStyle] to customize the visual appearance:
-///
-/// ```dart
-/// PageTurnAnimation(
-///   image: image,
-///   animation: animation,
-///   direction: PageTurnDirection.forward,
-///   style: PageTurnStyle(
-///     backgroundColor: Colors.grey[200]!,
-///     shadowColor: Colors.black54,
-///     shadowOpacity: 0.7,
-///     shadowBlurRadius: 15.0,
-///     segments: 80,
-///     curlIntensity: 1.2,
-///   ),
-/// )
-/// ```
+/// As it turns, the page is drawn outside the widget's box: past the hinge
+/// and past its sides, further where it leans, and a little past its free
+/// edge. Wrap the widget in a [ClipRect] to keep the page inside.
 ///
 /// See also:
 ///
-/// * [PageTurnEdge] for edge selection options
-/// * [PageTurnStyle] for customization options
-/// * [PageTurnDirection] for animation direction options
-/// * [StaticImagePainter] for rendering static captured images
+/// * [PageTurnView], a view of pages drawn with this page turn, which
+///   captures its pages and drives its turns itself.
+/// * [PageTurnDragProgress], which turns a drag into this turn's progress.
 class PageTurnAnimation extends StatelessWidget {
-  /// Creates a page turn animation widget.
+  /// Creates a page turn of [image] driven by [animation].
   ///
-  /// The [image], [animation], and [direction] parameters are required.
-  ///
-  /// The [edge] parameter controls which edge the page curls over
-  /// and defaults to [PageTurnEdge.top].
-  ///
-  /// The [completionAngle] and [fingerStart] parameters default to the
-  /// standard turn's and must be in the ranges [PageTurnInputs] gives:
-  /// otherwise building the widget throws an [ArgumentError]
-  /// ([PageTurnInputs.validate]).
-  ///
-  /// The [backImage] parameter is optional: without it the page's back is
-  /// the plain [PageTurnStyle.backgroundColor].
-  ///
-  /// The [style] parameter allows customization of the visual appearance
-  /// and defaults to [PageTurnStyle.defaults].
+  /// Building the widget throws an [ArgumentError] if [completionAngle],
+  /// [fingerStart], [fingerAcross] or [leanAngle] is outside its range
+  /// ([PageTurnInputs]), or a setting of [style] is outside its range.
   const PageTurnAnimation({
     required this.image,
     required this.animation,
@@ -130,14 +51,15 @@ class PageTurnAnimation extends StatelessWidget {
     this.backImage,
     this.completionAngle = PageTurnInputs.standardCompletionAngle,
     this.fingerStart = PageTurnInputs.standardFingerStart,
+    this.fingerAcross = PageTurnInputs.standardFingerAcross,
+    this.leanAngle = PageTurnInputs.standardLeanAngle,
     this.style = const PageTurnStyle(),
     super.key,
   });
 
-  /// The captured image to animate with the page turn effect.
-  ///
-  /// This should typically be captured from a widget using [RenderRepaintBoundary.toImage].
-  /// For best results, capture at a high pixel ratio (e.g., 3.0).
+  /// The page's front, stretched over the widget's box: typically captured
+  /// from a widget with [RenderRepaintBoundary.toImage], at the pixel ratio
+  /// it is shown at.
   final ui.Image image;
 
   /// {@template page_turn_animation.backImage}
@@ -152,42 +74,22 @@ class PageTurnAnimation extends StatelessWidget {
   /// {@endtemplate}
   final ui.Image? backImage;
 
-  /// The animation that drives the page turn effect.
+  /// The turn's progress, from 0 to 1; a value outside that range is drawn
+  /// as 0 or 1, and one that is not a number as 1.
   ///
-  /// Progress should go from 0.0 to 1.0. For a forward turn:
-  /// - At 0.0: The page lies flat
-  /// - At 1.0: The page has turned over the hinge onto the surface at the
-  ///   [completionAngle]: lying on it where the surface is seen beside the
-  ///   stack, as at 180, and just gone out of sight where the surface is behind
-  ///   the stack, as at 360
-  ///
-  /// A backward turn shows the same turn from its end back to its start, so
-  /// the page comes into sight as it starts.
-  ///
-  /// Consider using [CurvedAnimation] for more natural motion:
-  /// ```dart
-  /// final curvedAnimation = CurvedAnimation(
-  ///   parent: controller,
-  ///   curve: Curves.easeInOut,
-  /// );
-  /// ```
+  /// For a forward turn, the page lies flat at 0, and at 1 it has turned over
+  /// the hinge onto the surface at [completionAngle], its lean eased out
+  /// ([leanAngle]): lying on that surface where it is seen beside the stack,
+  /// as at 180, and just gone out of sight where it is behind the stack, as
+  /// at 360. A backward turn is the same turn from its end back to its start,
+  /// so the page comes into sight as it starts.
   final Animation<double> animation;
 
-  /// The direction of the page turn animation.
-  ///
-  /// - [PageTurnDirection.forward]: Page curls away, revealing content beneath
-  /// - [PageTurnDirection.backward]: Page curls into view, covering content beneath
+  /// Whether the page turns away from view ([PageTurnDirection.forward]) or
+  /// into view ([PageTurnDirection.backward]).
   final PageTurnDirection direction;
 
-  /// The edge where the page turn hinge is located.
-  ///
-  /// This determines which edge the page curls over:
-  /// - [PageTurnEdge.top]: Page curls over the top (default)
-  /// - [PageTurnEdge.bottom]: Page curls over the bottom
-  /// - [PageTurnEdge.left]: Page curls over the left side
-  /// - [PageTurnEdge.right]: Page curls over the right side
-  ///
-  /// Defaults to [PageTurnEdge.top].
+  /// The edge the page turns over. Defaults to [PageTurnEdge.top].
   final PageTurnEdge edge;
 
   /// {@template page_turn_animation.completionAngle}
@@ -200,42 +102,67 @@ class PageTurnAnimation extends StatelessWidget {
   /// - 270: straight down past the hinge
   /// - 360: flat on the back of the stack
   ///
-  /// The page goes over the hinge and lies down onto that surface. Short of
-  /// 360, the part nearest the hinge lands first and the far part of the page
-  /// curls back the other way and lands last, the more so the smaller the
-  /// angle and the higher the style's curl intensity.
-  ///
-  /// The standard page turn is the page turned from its free edge onto the
-  /// back of the stack: a completion angle of 360 with a [fingerStart] of 0,
-  /// the defaults.
+  /// Short of 360, the part nearest the hinge lands first and the far part of
+  /// the page curls back the other way and lands last, the more so the
+  /// smaller the angle and the higher the style's curl intensity.
   ///
   /// Defaults to [PageTurnInputs.standardCompletionAngle] (360).
   /// {@endtemplate}
   final double completionAngle;
 
   /// {@template page_turn_animation.fingerStart}
-  /// The finger start: a place on the page, as a share of its length from the
-  /// free edge: [PageTurnInputs.minFingerStart] (0) is the free edge, up to
-  /// [PageTurnInputs.maxFingerStart] (0.9) near the hinge.
+  /// The finger start: where on the page the turn starts, as a share of the
+  /// page's length from the free edge, from [PageTurnInputs.minFingerStart]
+  /// (0, the free edge) to [PageTurnInputs.maxFingerStart] (0.9, near the
+  /// hinge).
   ///
-  /// At 0 the page is turned from its free edge. From further in, the finger
-  /// first pushes the page toward the hinge: an arch rises behind the finger
-  /// while the free edge slides in along the stack, until the part between the
-  /// finger and the edge is straight with only the edge on the stack. Then the
-  /// page lifts off and turns over the hinge as the arch opens, takes on the
-  /// turn's curl and ends as the turn from the free edge does. The page lifts
-  /// off within the first fifth of the turn; the nearer the finger is to the
-  /// hinge, the smaller the arch, and toward 0 the push fades out.
+  /// From further in than the free edge, the finger first pushes the page
+  /// toward the hinge into an arch. The page then lifts off, within the first
+  /// fifth of the turn, and turns over the hinge as the arch opens, ending as
+  /// the turn from the free edge does. The nearer the finger is to the hinge,
+  /// the smaller the arch, and toward 0 the push fades out.
   ///
   /// Defaults to [PageTurnInputs.standardFingerStart] (0).
   /// {@endtemplate}
   final double fingerStart;
 
-  /// Visual styling configuration for the animation.
+  /// {@template page_turn_animation.fingerAcross}
+  /// The finger across: a place across the page, along the hinge, as a share
+  /// of the hinge's length from its start: [PageTurnInputs.minFingerAcross]
+  /// (0) is the hinge's start, the top of the page for a left or right hinge
+  /// and its left for a top or bottom one, up to
+  /// [PageTurnInputs.maxFingerAcross] (1) at the hinge's far end.
   ///
-  /// Use this to customize the page's reverse color, how tightly it rolls,
-  /// rendering quality, and the shadows from the lamp over the hinge.
-  /// Defaults to [PageTurnStyle.defaults].
+  /// With the finger start, it is the spot the finger pressed. With a
+  /// [leanAngle] of 0 the turn is the same wherever across the page that is.
+  ///
+  /// Defaults to [PageTurnInputs.standardFingerAcross] (0.5).
+  /// {@endtemplate}
+  final double fingerAcross;
+
+  /// {@template page_turn_animation.leanAngle}
+  /// The lean angle: the angle, in degrees, of the pull from straight toward
+  /// the hinge, from [PageTurnInputs.minLeanAngle] (-90) to
+  /// [PageTurnInputs.maxLeanAngle] (90) inclusive:
+  /// - 0: straight toward the hinge
+  /// - positive: toward the hinge's far end as well, down the page for a left
+  ///   or right hinge and right for a top or bottom one; 90 is along the
+  ///   hinge
+  /// - negative: toward the hinge's start as well
+  ///
+  /// At 0 the page turns as one piece, the same all along the hinge, and so it
+  /// does at less than 1e-4 from 0. A leaned page turns about lines that fan
+  /// out from along the hinge to the line through the pressed spot
+  /// ([fingerStart], [fingerAcross]) square to the pull, so the paper never
+  /// stretches. Where the turn ends behind the stack, the lean eases out over
+  /// its last 30%, so the page ends as a straight turn does, just hidden.
+  ///
+  /// Defaults to [PageTurnInputs.standardLeanAngle] (0).
+  /// {@endtemplate}
+  final double leanAngle;
+
+  /// How the page is drawn: the colour of its back, how tightly it curls and
+  /// its shadows. Defaults to [PageTurnStyle.defaults].
   final PageTurnStyle style;
 
   @override
@@ -252,6 +179,8 @@ class PageTurnAnimation extends StatelessWidget {
             edge: edge,
             completionAngle: completionAngle,
             fingerStart: fingerStart,
+            fingerAcross: fingerAcross,
+            leanAngle: leanAngle,
             style: style,
           ),
           size: Size.infinite,

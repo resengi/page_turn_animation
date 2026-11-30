@@ -1,10 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
-/// Configuration class for customizing the visual appearance of the page turn animation.
-///
-/// Use this class to customize the page's reverse color, how tightly it rolls,
-/// the animation's detail level, and its shadows: the page's shadow and its
-/// shading, as from a lamp over the hinge.
+/// How a turning page is drawn: the colour of its back, its shadow and
+/// shading as from a lamp over the hinge, how tightly it curls and how finely
+/// it is drawn.
 ///
 /// Example:
 /// ```dart
@@ -21,53 +19,45 @@ import 'package:flutter/material.dart';
 /// ```
 @immutable
 class PageTurnStyle {
-  /// Creates a page turn style configuration.
+  /// Creates a style; each setting left out takes its default.
   ///
-  /// All parameters have sensible defaults and are optional.
+  /// A style is checked where it draws a turn ([PageTurnAnimation],
+  /// [PageTurnView] and [PageTurnDragProgress]), which throw an
+  /// [ArgumentError] naming a setting outside its range.
   const PageTurnStyle({
-    this.backgroundColor = Colors.white,
-    this.shadowColor = Colors.black,
+    this.backgroundColor = const Color(0xFFFFFFFF),
+    this.shadowColor = const Color(0xFF000000),
     this.shadowOpacity = 0.9,
     this.shadowBlurRadius = 20.0,
     this.lampDistanceFromPage = 2.0,
     this.segments = 100,
     this.curlIntensity = 1.0,
-  }) : assert(
-         shadowOpacity >= 0.0 && shadowOpacity <= 1.0,
-         'shadowOpacity must be between 0.0 and 1.0',
-       ),
-       assert(shadowBlurRadius >= 0.0, 'shadowBlurRadius must be non-negative'),
-       assert(
-         lampDistanceFromPage > 1.0 && lampDistanceFromPage < double.infinity,
-         'lampDistanceFromPage must be more than 1 and finite',
-       ),
-       assert(segments > 0, 'segments must be positive'),
-       assert(
-         curlIntensity > 0.0 && curlIntensity < double.infinity,
-         'curlIntensity must be positive and finite',
-       );
+  });
 
   /// The color of the turning page's back, seen wherever the back faces the
   /// viewer, when there is no back image (`PageTurnAnimation.backImage`).
   ///
-  /// Defaults to [Colors.white].
+  /// Defaults to opaque white, `Color(0xFFFFFFFF)`.
   final Color backgroundColor;
 
-  /// The color of the page's shadow and shading.
+  /// The color of the page's shadow and shading. Its alpha is not used: how
+  /// dark they are is [shadowOpacity].
   ///
-  /// Defaults to [Colors.black].
+  /// Defaults to black, `Color(0xFF000000)`.
   final Color shadowColor;
 
-  /// How dark the page's shadow is right where the paper casting it touches,
-  /// from 0.0 (no shadows or shading) to 1.0 (fully opaque).
+  /// How dark the page's shadow and shading are, from 0.0 (none) to 1.0
+  /// (the darkest) inclusive. The page's shadow on the surfaces under it is
+  /// [shadowColor] at 60% of this opacity throughout, and its shading is
+  /// never darker than [shadowColor] at 60% of it. At 0 the shadows are not
+  /// worked out at all.
   ///
   /// Defaults to 0.9.
   final double shadowOpacity;
 
-  /// How soft the page's shadow is, in logical pixels: its soft edge is twice
-  /// this wide for paper a page length from where the shadow falls, sharper
-  /// for paper closer to it. Nothing is blurred; the soft edge comes from the
-  /// lamp's width, which this sets.
+  /// How soft the page's shadow on the surfaces under it is, in logical
+  /// pixels: it is blurred by this radius, as a [BoxShadow] with this blur
+  /// radius is. At 0 it is sharp. Must be finite and at least 0.
   ///
   /// Defaults to 20.0.
   final double shadowBlurRadius;
@@ -80,20 +70,21 @@ class PageTurnStyle {
   /// Defaults to 2.0.
   final double lampDistanceFromPage;
 
-  /// The number of segments used to render the page curl effect.
+  /// How many strips the page's curl is drawn in, along its length: more
+  /// draw a smoother curl, fewer draw faster but can look jagged. A page is
+  /// cut into no more than one strip per logical pixel of its length, and
+  /// into at least one. Must be greater than 0.
   ///
-  /// Higher values create a smoother curl but may impact performance.
-  /// Lower values are more performant but may appear jagged. A page is cut
-  /// into no more than one segment per logical pixel of its length, and at
-  /// least one.
-  /// Defaults to 100, which provides a good balance.
+  /// Defaults to 100.
   final int segments;
 
   /// How tightly the page rolls as it turns.
   ///
   /// Values greater than 1.0 roll the page more tightly, carrying its free
   /// edge closer past the hinge; values less than 1.0 roll it more gently,
-  /// toward a page that turns over almost flat. Must be positive and finite.
+  /// toward a page that turns over almost flat. Must be finite and greater
+  /// than 0.
+  ///
   /// Defaults to 1.0.
   final double curlIntensity;
 
@@ -126,9 +117,7 @@ class PageTurnStyle {
     );
   }
 
-  /// Default style configuration.
-  ///
-  /// Provides a clean, professional look suitable for most use cases.
+  /// The style with every setting at its default.
   static const PageTurnStyle defaults = PageTurnStyle();
 
   @override
@@ -167,5 +156,49 @@ class PageTurnStyle {
         'lampDistanceFromPage: $lampDistanceFromPage, '
         'segments: $segments, '
         'curlIntensity: $curlIntensity)';
+  }
+}
+
+/// The check made of a style where it draws a turn.
+extension PageTurnStyleRules on PageTurnStyle {
+  /// Throws an [ArgumentError] naming the first setting that breaks its rule,
+  /// checked in this order: `shadowOpacity`, `shadowBlurRadius`,
+  /// `lampDistanceFromPage`, `segments`, `curlIntensity`.
+  void validate() {
+    if (!(shadowOpacity >= 0 && shadowOpacity <= 1)) {
+      throw ArgumentError.value(
+        shadowOpacity,
+        'shadowOpacity',
+        'Must be from 0 to 1 inclusive.',
+      );
+    }
+    if (!(shadowBlurRadius >= 0 && shadowBlurRadius.isFinite)) {
+      throw ArgumentError.value(
+        shadowBlurRadius,
+        'shadowBlurRadius',
+        'Must be finite and at least 0.',
+      );
+    }
+    if (!(lampDistanceFromPage > 1 && lampDistanceFromPage.isFinite)) {
+      throw ArgumentError.value(
+        lampDistanceFromPage,
+        'lampDistanceFromPage',
+        'Must be finite and greater than 1.',
+      );
+    }
+    if (segments <= 0) {
+      throw ArgumentError.value(
+        segments,
+        'segments',
+        'Must be greater than 0.',
+      );
+    }
+    if (!(curlIntensity > 0 && curlIntensity.isFinite)) {
+      throw ArgumentError.value(
+        curlIntensity,
+        'curlIntensity',
+        'Must be finite and greater than 0.',
+      );
+    }
   }
 }

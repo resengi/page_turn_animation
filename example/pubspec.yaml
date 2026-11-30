@@ -3,12 +3,13 @@ description: Demonstrates the page_turn_animation package with an interactive bo
 publish_to: "none"
 
 environment:
-  sdk: ^3.10.1
-  flutter: ">=3.27.0"
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
 
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.11.1
   page_turn_animation:
     path: ../
 

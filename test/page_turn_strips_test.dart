@@ -244,10 +244,11 @@ void main() {
     }
   });
 
-  // The approved turn, pinned so any change to its formulas is noticed: the
-  // page's points at s = 0.25, 0.5, 0.75 and 1, as stripEnds gives them at
-  // 2000 strips, to six decimals.
-  test('matches the turn', () {
+  // The standard turn's points, pinned so any change to its formulas is
+  // noticed: the page's points at s = 0.25, 0.5, 0.75 and 1, as stripEnds
+  // gives them at 2000 strips, to six decimals.
+  test('lays the page\'s points where the standard turn\'s pinned points '
+      'are', () {
     const reference = [
       (
         t: 0.2,
@@ -420,11 +421,12 @@ void main() {
     }
   });
 
-  // The approved turn from a finger start, pinned so any change to its
+  // The points of the turn from a finger start, pinned so any change to its
   // formulas is noticed: the page's points at s = 0.25, 0.5, 0.75 and 1, while
   // the finger pushes the page and as it turns, as stripEnds gives them at
   // 2000 strips, to six decimals.
-  test('matches the turn from a finger start', () {
+  test('lays the page\'s points where the pinned points of the turn from a '
+      'finger start are', () {
     const reference = [
       (
         t: 0.06,
