@@ -334,7 +334,7 @@ The same drag, gripped a little in from the free edge, with `freeEdgeGrip` at it
   </tr>
   <tr>
     <td align="center"><code>freeEdgeGrip: 0</code></td>
-    <td align="center"><code>freeEdgeGrip: 0.2</code></td>
+    <td align="center"><code>freeEdgeGrip: 0.3</code></td>
   </tr>
 </table>
 

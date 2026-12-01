@@ -332,7 +332,7 @@ void main() {
   group('a drag gripped within the free-edge grip', () {
     // Gripped 700 from the hinge, the finger is 100 short of the free edge.
     const grip = Offset(700, 300);
-    const settings = PageTurnDrag(freeEdgeGrip: 0.2);
+    const settings = PageTurnDrag(freeEdgeGrip: 0.3);
 
     /// The turn of a drag gripped at the free edge, pulled by [by]: the free
     /// edge under the finger.
@@ -341,9 +341,9 @@ void main() {
 
     test('holds the free edge; one gripped further in holds the paper under '
         'the finger', () {
-      expect(begin(grip, freeEdgeGrip: 0.2).fingerStart, 0);
+      expect(begin(grip, freeEdgeGrip: 0.3).fingerStart, 0);
       expect(
-        begin(const Offset(600, 300), freeEdgeGrip: 0.2).fingerStart,
+        begin(const Offset(600, 300), freeEdgeGrip: 0.3).fingerStart,
         moreOrLessEquals(1 - 600 / 800),
       );
     });
@@ -363,14 +363,14 @@ void main() {
       // finger's first 200: 100 × (1 − (1 − travel / 200)²).
       expect(
         move(
-          begin(grip, freeEdgeGrip: 0.2),
+          begin(grip, freeEdgeGrip: 0.3),
           const Offset(-1, 0),
           settings: settings,
         ).progress,
         moreOrLessEquals(heldAtTheEdge(const Offset(-1.9975, 0)).progress),
       );
 
-      final drag = begin(grip, freeEdgeGrip: 0.2);
+      final drag = begin(grip, freeEdgeGrip: 0.3);
       expect(
         move(drag, const Offset(-60, 0), settings: settings).progress,
         moreOrLessEquals(heldAtTheEdge(const Offset(-111, 0)).progress),
@@ -388,7 +388,7 @@ void main() {
 
     test('with no speed-up limit, has the free edge under the finger from '
         'its first move', () {
-      final drag = begin(grip, freeEdgeGrip: 0.2);
+      final drag = begin(grip, freeEdgeGrip: 0.3);
 
       expect(
         move(
@@ -402,7 +402,7 @@ void main() {
 
     test('gains on the finger only toward the hinge, so a pull at a slant '
         'leans the page as the free edge is pulled', () {
-      final drag = begin(grip, freeEdgeGrip: 0.2);
+      final drag = begin(grip, freeEdgeGrip: 0.3);
 
       final turn = move(drag, const Offset(-150, 80), settings: settings);
       final atTheEdge = heldAtTheEdge(const Offset(-243.75, 80));
@@ -415,7 +415,7 @@ void main() {
         'grip, not the free edge, as the grip moves out into the share', () {
       // Gripped 500 from the hinge, short of the share, the page lifts at a
       // slant; the finger then goes back out to 650, within the share.
-      final drag = begin(const Offset(500, 300), freeEdgeGrip: 0.2);
+      final drag = begin(const Offset(500, 300), freeEdgeGrip: 0.3);
       move(drag, const Offset(-60, 40), settings: settings);
       move(drag, const Offset(210, 0), settings: settings);
 

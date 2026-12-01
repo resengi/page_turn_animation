@@ -31,7 +31,7 @@ flutter run
   finger from where the view claims the drag, and leans toward a pull at a
   slant.
 - **Hold the edge**, a switch on both tabs: with
-  `PageTurnDrag(freeEdgeGrip: 0.2)`, a drag started within a fifth of the page
+  `PageTurnDrag(freeEdgeGrip: 0.3)`, a drag started within 30% of the page
   from its free edge holds the free edge, which catches up with the finger,
   fast at first and slowing as it arrives.
 - **Controls of the app's own**, each a small widget in `lib/main.dart` that

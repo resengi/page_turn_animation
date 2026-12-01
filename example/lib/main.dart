@@ -36,7 +36,7 @@ class _BookViewerState extends State<BookViewer> {
   bool _backs = false;
 
   /// Whether a drag started near a page's free edge holds the free edge,
-  /// chosen above the pages: within a fifth of the page from it, the edge
+  /// chosen above the pages: within 30% of the page from it, the edge
   /// catches up with the finger.
   bool _holdEdge = false;
 
