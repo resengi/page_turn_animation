@@ -13,13 +13,14 @@ import '../page_turn_inputs.dart';
 /// A drag turns its page in one of two ways. Claimed on the page it turns,
 /// it holds the paper under the finger there: the page turns so that paper
 /// follows the finger, and leans toward a pull at a slant, as far as
-/// [maxLeanAngle]. That is a drag forward on the page that turns to the next
-/// and, in the book layout, a drag back on the page that faces it. Any other
-/// drag turns its page through the drag box, from the page's free edge: a
-/// drag back in the single layout, whose page comes from out of sight, and a
-/// drag claimed off the page it turns. The box is [dragBoxFraction] of the
-/// page's length, and the finger's way through it sets how far the page is
-/// turned ([dragCurve]).
+/// [maxLeanAngle]. Claimed within [freeEdgeGrip] of the free edge, it holds
+/// the free edge instead. That is a drag forward on the page that turns to
+/// the next and, in the book layout, a drag back on the page that faces it.
+/// Any other drag turns its page through the drag box, from the page's free
+/// edge: a drag back in the single layout, whose page comes from out of
+/// sight, and a drag claimed off the page it turns. The box is
+/// [dragBoxFraction] of the page's length, and the finger's way through it
+/// sets how far the page is turned ([dragCurve]).
 ///
 /// A page let go turns on or falls back: a flick ([flickSpeed]) decides by
 /// its direction, and otherwise how far the drag has come does
@@ -35,7 +36,8 @@ class PageTurnDrag {
     this.dragBoxFraction = 0.7,
     this.dragProgressThreshold = 0.3,
     this.flickSpeed = 0.1,
-    this.nearEdgeMaxSpeedUp = 2,
+    this.freeEdgeGrip = 0,
+    this.maxSpeedUp = 2,
     this.maxLeanAngle = PageTurnInputs.maxLeanAngle,
   });
 
@@ -68,14 +70,34 @@ class PageTurnDrag {
   /// Must be finite and greater than 0. Defaults to 0.1.
   final double flickSpeed;
 
-  /// How many times the finger's speed the paper moves at most, for a drag
-  /// claimed nearer the hinge than the page turn can hold
-  /// ([PageTurnInputs.maxFingerStart]). Such a drag holds the nearest paper
-  /// the page turn can hold and moves it faster than the finger: as much
-  /// faster as brings it to the hinge with the finger, but no more than this.
+  /// The share of the page's length, in from its free edge, within which a
+  /// drag that holds the paper holds the free edge instead of the paper under
+  /// the finger. The free edge then moves faster than the finger, at first
+  /// [maxSpeedUp] times as fast, slowing evenly to the finger's speed as it
+  /// comes under the finger, and follows the finger from there; at a
+  /// [maxSpeedUp] of 1 it gains nothing, and stays as far behind the finger
+  /// as it started. At a share of 0, a drag holds the free edge only when
+  /// claimed on it. Whether a drag holds the free edge is settled while its
+  /// page lies flat, by where the drag grips the page and the share the view
+  /// has then.
   ///
-  /// Must be at least 1; [double.infinity] removes the limit. Defaults to 2.
-  final double nearEdgeMaxSpeedUp;
+  /// Must be from 0 to 1. Defaults to 0.
+  final double freeEdgeGrip;
+
+  /// How many times the finger's speed the paper a drag holds moves at most,
+  /// where that paper is not under the finger:
+  /// - the free edge, for a drag claimed within [freeEdgeGrip] of it, which
+  ///   starts this much faster and slows to the finger's speed as it comes
+  ///   under the finger (at 1, it stays as far behind the finger as it
+  ///   started);
+  /// - the nearest paper the page turn can hold, for a drag claimed nearer
+  ///   the hinge than that ([PageTurnInputs.maxFingerStart]), which moves as
+  ///   much faster as brings it to the hinge with the finger, but no more
+  ///   than this.
+  ///
+  /// Must be at least 1; [double.infinity] removes the limit, so the free
+  /// edge is under the finger from its first move. Defaults to 2.
+  final double maxSpeedUp;
 
   /// How far a page the drag holds leans toward a pull at a slant, at most:
   /// an angle in degrees from a pull straight toward the hinge, as
@@ -94,7 +116,8 @@ class PageTurnDrag {
     double? dragBoxFraction,
     double? dragProgressThreshold,
     double? flickSpeed,
-    double? nearEdgeMaxSpeedUp,
+    double? freeEdgeGrip,
+    double? maxSpeedUp,
     double? maxLeanAngle,
   }) {
     return PageTurnDrag(
@@ -103,7 +126,8 @@ class PageTurnDrag {
       dragProgressThreshold:
           dragProgressThreshold ?? this.dragProgressThreshold,
       flickSpeed: flickSpeed ?? this.flickSpeed,
-      nearEdgeMaxSpeedUp: nearEdgeMaxSpeedUp ?? this.nearEdgeMaxSpeedUp,
+      freeEdgeGrip: freeEdgeGrip ?? this.freeEdgeGrip,
+      maxSpeedUp: maxSpeedUp ?? this.maxSpeedUp,
       maxLeanAngle: maxLeanAngle ?? this.maxLeanAngle,
     );
   }
@@ -116,7 +140,8 @@ class PageTurnDrag {
         other.dragBoxFraction == dragBoxFraction &&
         other.dragProgressThreshold == dragProgressThreshold &&
         other.flickSpeed == flickSpeed &&
-        other.nearEdgeMaxSpeedUp == nearEdgeMaxSpeedUp &&
+        other.freeEdgeGrip == freeEdgeGrip &&
+        other.maxSpeedUp == maxSpeedUp &&
         other.maxLeanAngle == maxLeanAngle;
   }
 
@@ -126,7 +151,8 @@ class PageTurnDrag {
     dragBoxFraction,
     dragProgressThreshold,
     flickSpeed,
-    nearEdgeMaxSpeedUp,
+    freeEdgeGrip,
+    maxSpeedUp,
     maxLeanAngle,
   );
 
@@ -137,7 +163,8 @@ class PageTurnDrag {
         'dragBoxFraction: $dragBoxFraction, '
         'dragProgressThreshold: $dragProgressThreshold, '
         'flickSpeed: $flickSpeed, '
-        'nearEdgeMaxSpeedUp: $nearEdgeMaxSpeedUp, '
+        'freeEdgeGrip: $freeEdgeGrip, '
+        'maxSpeedUp: $maxSpeedUp, '
         'maxLeanAngle: $maxLeanAngle)';
   }
 }
@@ -146,7 +173,7 @@ class PageTurnDrag {
 extension PageTurnDragRules on PageTurnDrag {
   /// Throws an [ArgumentError] naming the first setting that breaks its rule,
   /// checked in this order: `dragBoxFraction`, `dragProgressThreshold`,
-  /// `flickSpeed`, `nearEdgeMaxSpeedUp`, `maxLeanAngle`.
+  /// `flickSpeed`, `freeEdgeGrip`, `maxSpeedUp`, `maxLeanAngle`.
   void validate() {
     if (!(dragBoxFraction > 0 && dragBoxFraction.isFinite)) {
       throw ArgumentError.value(
@@ -169,10 +196,17 @@ extension PageTurnDragRules on PageTurnDrag {
         'Must be finite and greater than 0.',
       );
     }
-    if (!(nearEdgeMaxSpeedUp >= 1)) {
+    if (!(freeEdgeGrip >= 0 && freeEdgeGrip <= 1)) {
       throw ArgumentError.value(
-        nearEdgeMaxSpeedUp,
-        'nearEdgeMaxSpeedUp',
+        freeEdgeGrip,
+        'freeEdgeGrip',
+        'Must be from 0 to 1.',
+      );
+    }
+    if (!(maxSpeedUp >= 1)) {
+      throw ArgumentError.value(
+        maxSpeedUp,
+        'maxSpeedUp',
         'Must be at least 1.',
       );
     }

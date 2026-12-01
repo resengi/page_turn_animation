@@ -21,8 +21,9 @@ sealed class PageTurnDragTurn {
   /// The turn of a drag that grips the view at [grip], of the page that lies
   /// flat in the [page] box of the view and turns over [edge] onto the
   /// surface at [completionAngle] with [style]. A drag [towardHinge] that
-  /// grips the page holds the paper there ([PageTurnHeldTurn]); any other
-  /// turns the page through the drag box ([PageTurnBoxTurn]).
+  /// grips the page holds the paper there, or the free edge within
+  /// [freeEdgeGrip] of it ([PageTurnHeldTurn]); any other turns the page
+  /// through the drag box ([PageTurnBoxTurn]).
   factory PageTurnDragTurn.begin({
     required PageTurnEdge edge,
     required bool towardHinge,
@@ -30,6 +31,7 @@ sealed class PageTurnDragTurn {
     required Rect page,
     required Offset grip,
     required PageTurnStyle style,
+    required double freeEdgeGrip,
   }) {
     final onPage = grip - page.topLeft;
     final (along, across) = edge.isVerticalAxis
@@ -44,6 +46,7 @@ sealed class PageTurnDragTurn {
             across: across,
             page: page.size,
             style: style,
+            freeEdgeGrip: freeEdgeGrip,
           )
         : PageTurnBoxTurn(edge, towardHinge: towardHinge);
   }
@@ -149,10 +152,14 @@ final class PageTurnBoxTurn extends PageTurnDragTurn {
 /// further from the hinge than the grip, the grip moves out with it, up to
 /// the free edge, so the turn starts from wherever the finger starts toward
 /// the hinge. The grip moves across the page with it only while the page lies
-/// flat: a lifted page keeps its pull along the hinge. For a grip nearer the
-/// hinge than the page turn can hold ([PageTurnInputs.maxFingerStart]), the
-/// nearest paper it can hold moves faster than the finger
-/// ([PageTurnDrag.nearEdgeMaxSpeedUp]).
+/// flat: a lifted page keeps its pull along the hinge. Two grips hold paper
+/// the finger is not on, which moves faster than the finger
+/// ([PageTurnDrag.maxSpeedUp]):
+/// - a grip within [PageTurnDrag.freeEdgeGrip] of the free edge while the
+///   page lies flat holds the free edge, faster only until it is under the
+///   finger;
+/// - a grip nearer the hinge than the page turn can hold
+///   ([PageTurnInputs.maxFingerStart]) holds the nearest paper it can.
 final class PageTurnHeldTurn extends PageTurnDragTurn {
   /// Creates the turn of a drag gripped [fromHinge], above 0, and [across] a
   /// [page] that turns onto the surface at [completionAngle] with [style].
@@ -164,10 +171,12 @@ final class PageTurnHeldTurn extends PageTurnDragTurn {
     required double across,
     required Size page,
     required PageTurnStyle style,
+    required double freeEdgeGrip,
   }) : _fingerFromHinge = fromHinge,
        _fingerAcross = across,
        _gripFromHinge = math.min(fromHinge, 1),
        _gripAcross = across,
+       _gripsFreeEdge = fromHinge >= 1 - freeEdgeGrip,
        super(towardHinge: true) {
     _mapping = _mappingFor(_lengthOf(page), style);
   }
@@ -184,6 +193,10 @@ final class PageTurnHeldTurn extends PageTurnDragTurn {
 
   /// The grip's place: from the hinge above 0 and at most 1.
   double _gripFromHinge, _gripAcross;
+
+  /// Whether the grip is within the drag's [PageTurnDrag.freeEdgeGrip] of the
+  /// free edge, as the grip and the drag were while the page last lay flat.
+  bool _gripsFreeEdge;
 
   /// The turn's mapping: made as the drag starts, before the page leaves
   /// flat, so its searches are done before the page moves; and again for each
@@ -202,8 +215,12 @@ final class PageTurnHeldTurn extends PageTurnDragTurn {
   /// search for the next one starts.
   double _progress = 0;
 
+  /// Whether the drag holds the free edge from a grip short of it.
+  bool get _holdsFreeEdge => _gripsFreeEdge && _gripFromHinge < 1;
+
   /// The place of the paper held, from the hinge.
-  double get _paper => math.max(_gripFromHinge, _nearestPaper);
+  double get _paper =>
+      _holdsFreeEdge ? 1 : math.max(_gripFromHinge, _nearestPaper);
 
   @override
   double get fingerStart => 1 - _paper;
@@ -229,6 +246,9 @@ final class PageTurnHeldTurn extends PageTurnDragTurn {
       _gripFromHinge = math.min(_fingerFromHinge, 1);
       if (_progress == 0) _gripAcross = _fingerAcross;
     }
+    if (_progress == 0) {
+      _gripsFreeEdge = _gripFromHinge >= 1 - settings.freeEdgeGrip;
+    }
     final pull = _pull(size, settings);
     if (pull == Offset.zero) {
       _progress = 0;
@@ -251,12 +271,25 @@ final class PageTurnHeldTurn extends PageTurnDragTurn {
 
   /// The pull of the paper held on a page of [size], in logical pixels on
   /// screen: the finger's move from the grip, none of it away from the hinge,
-  /// times as much faster as the paper moves (at most
-  /// [PageTurnDrag.nearEdgeMaxSpeedUp]); of a move steeper than
-  /// [PageTurnDrag.maxLeanAngle], the part along that lean.
+  /// with the way the paper gains on the finger (at most
+  /// [PageTurnDrag.maxSpeedUp] times its speed); of a move steeper than
+  /// [PageTurnDrag.maxLeanAngle], the part along that lean. The free edge
+  /// gains toward the hinge, ever less, until it is under the finger; the
+  /// paper nearest the hinge gains in all of its move.
   Offset _pull(Size size, PageTurnDrag settings) {
     var toward =
         math.max(0.0, _gripFromHinge - _fingerFromHinge) * _lengthOf(size);
+    if (_holdsFreeEdge && toward > 0) {
+      // The free edge gains what it is behind over 2 × behind / (speed-up −
+      // 1) of the finger's travel: at the speed-up at first, then evenly
+      // slower, until it is under the finger at the finger's speed.
+      final behind = (1 - _gripFromHinge) * _lengthOf(size);
+      final left = math.max(
+        0.0,
+        1 - toward * (settings.maxSpeedUp - 1) / (2 * behind),
+      );
+      toward += behind * (1 - left * left);
+    }
     var alongHinge = (_fingerAcross - _gripAcross) * _breadthOf(size);
     final lean = math.atan2(alongHinge, toward) * 180 / math.pi;
     if (lean.abs() > settings.maxLeanAngle) {
@@ -266,10 +299,9 @@ final class PageTurnHeldTurn extends PageTurnDragTurn {
       alongHinge = along * math.sin(most);
     }
     final alongPage = edge.requiresCoordinateFlip ? toward : -toward;
-    final speedUp = math.min(
-      _paper / _gripFromHinge,
-      settings.nearEdgeMaxSpeedUp,
-    );
+    final speedUp = _holdsFreeEdge
+        ? 1.0
+        : math.min(_paper / _gripFromHinge, settings.maxSpeedUp);
     return (edge.isVerticalAxis
             ? Offset(alongHinge, alongPage)
             : Offset(alongPage, alongHinge)) *

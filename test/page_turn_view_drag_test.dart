@@ -311,10 +311,7 @@ void main() {
       Future<void> pullWith(double limit) async {
         await tester.pumpWidget(
           view(
-            drag: PageTurnDrag(
-              dragProgressThreshold: 0.6,
-              nearEdgeMaxSpeedUp: limit,
-            ),
+            drag: PageTurnDrag(dragProgressThreshold: 0.6, maxSpeedUp: limit),
           ),
         );
         await pullAndLetGo(tester, const Offset(30, 300), const Offset(-20, 0));
@@ -327,6 +324,28 @@ void main() {
       expect(page(0), findsOneWidget);
 
       await pullWith(double.infinity);
+      expect(page(1), findsOneWidget);
+      expect(changed, [1]);
+    });
+
+    testWidgets('within the free-edge grip, the free edge is held and gains '
+        'on the finger', (tester) async {
+      // Gripped 100 short of the free edge, the finger comes 160. Holding the
+      // paper under it, that is short of 0.3 of its 700 to the hinge, 210.
+      // Holding the free edge, which gains on the finger from twice its
+      // speed, it has come 160 + 100 × (1 − (1 − 160 / 200)²), 256: past 0.3
+      // of its 800, 240.
+      Future<void> pullWith(double freeEdgeGrip) async {
+        await tester.pumpWidget(
+          view(drag: PageTurnDrag(freeEdgeGrip: freeEdgeGrip)),
+        );
+        await pullAndLetGo(tester, nearTheRight, const Offset(-160, 0));
+      }
+
+      await pullWith(0);
+      expect(page(0), findsOneWidget);
+
+      await pullWith(0.2);
       expect(page(1), findsOneWidget);
       expect(changed, [1]);
     });
@@ -1354,14 +1373,25 @@ void main() {
         'flickSpeed',
       ),
       (
-        'a near-edge speed-up limit under 1',
-        PageTurnDrag(nearEdgeMaxSpeedUp: 0.9),
-        'nearEdgeMaxSpeedUp',
+        'a free-edge grip under 0',
+        PageTurnDrag(freeEdgeGrip: -0.1),
+        'freeEdgeGrip',
       ),
       (
-        'a near-edge speed-up limit that is not a number',
-        PageTurnDrag(nearEdgeMaxSpeedUp: double.nan),
-        'nearEdgeMaxSpeedUp',
+        'a free-edge grip over 1',
+        PageTurnDrag(freeEdgeGrip: 1.1),
+        'freeEdgeGrip',
+      ),
+      (
+        'a free-edge grip that is not a number',
+        PageTurnDrag(freeEdgeGrip: double.nan),
+        'freeEdgeGrip',
+      ),
+      ('a speed-up limit under 1', PageTurnDrag(maxSpeedUp: 0.9), 'maxSpeedUp'),
+      (
+        'a speed-up limit that is not a number',
+        PageTurnDrag(maxSpeedUp: double.nan),
+        'maxSpeedUp',
       ),
       (
         'a lean limit under 0',
@@ -1403,7 +1433,7 @@ void main() {
           dragBoxFraction: 0,
           dragProgressThreshold: 0,
           flickSpeed: 0,
-          nearEdgeMaxSpeedUp: 0,
+          maxSpeedUp: 0,
         ).validate,
         names('dragBoxFraction'),
       );
@@ -1411,25 +1441,34 @@ void main() {
         const PageTurnDrag(
           dragProgressThreshold: 0,
           flickSpeed: 0,
-          nearEdgeMaxSpeedUp: 0,
+          maxSpeedUp: 0,
         ).validate,
         names('dragProgressThreshold'),
       );
       expect(
-        const PageTurnDrag(flickSpeed: 0, nearEdgeMaxSpeedUp: 0).validate,
+        const PageTurnDrag(
+          flickSpeed: 0,
+          freeEdgeGrip: -1,
+          maxSpeedUp: 0,
+        ).validate,
         names('flickSpeed'),
       );
       expect(
-        const PageTurnDrag(nearEdgeMaxSpeedUp: 0, maxLeanAngle: -1).validate,
-        names('nearEdgeMaxSpeedUp'),
+        const PageTurnDrag(freeEdgeGrip: -1, maxSpeedUp: 0).validate,
+        names('freeEdgeGrip'),
+      );
+      expect(
+        const PageTurnDrag(maxSpeedUp: 0, maxLeanAngle: -1).validate,
+        names('maxSpeedUp'),
       );
     });
 
-    test('accepts a progress threshold of 1 and a near-edge speed-up with '
-        'no limit', () {
+    test('accepts a progress threshold of 1, a free-edge grip of 1 and a '
+        'speed-up with no limit', () {
       const PageTurnDrag(
         dragProgressThreshold: 1,
-        nearEdgeMaxSpeedUp: double.infinity,
+        freeEdgeGrip: 1,
+        maxSpeedUp: double.infinity,
       ).validate();
     });
   });
@@ -1440,7 +1479,8 @@ void main() {
       dragBoxFraction: 0.5,
       dragProgressThreshold: 0.4,
       flickSpeed: 0.2,
-      nearEdgeMaxSpeedUp: 3.5,
+      freeEdgeGrip: 0.15,
+      maxSpeedUp: 3.5,
       maxLeanAngle: 45.5,
     );
     // Each setting: its name, how it is read, a value other than custom's,
@@ -1472,10 +1512,16 @@ void main() {
             custom.copyWith(flickSpeed: 0.3),
           ),
           (
-            'nearEdgeMaxSpeedUp',
-            (drag) => drag.nearEdgeMaxSpeedUp,
+            'freeEdgeGrip',
+            (drag) => drag.freeEdgeGrip,
+            0.25,
+            custom.copyWith(freeEdgeGrip: 0.25),
+          ),
+          (
+            'maxSpeedUp',
+            (drag) => drag.maxSpeedUp,
             4.0,
-            custom.copyWith(nearEdgeMaxSpeedUp: 4),
+            custom.copyWith(maxSpeedUp: 4),
           ),
           (
             'maxLeanAngle',
@@ -1508,7 +1554,8 @@ void main() {
           dragBoxFraction: 0.5,
           dragProgressThreshold: 0.4,
           flickSpeed: 0.2,
-          nearEdgeMaxSpeedUp: 3.5,
+          freeEdgeGrip: 0.15,
+          maxSpeedUp: 3.5,
           maxLeanAngle: 45.5,
         );
         expect(identical(same, custom), isFalse);
@@ -1525,8 +1572,8 @@ void main() {
       expect(
         custom.toString(),
         'PageTurnDrag(dragCurve: ${Curves.easeIn}, dragBoxFraction: 0.5, '
-        'dragProgressThreshold: 0.4, flickSpeed: 0.2, '
-        'nearEdgeMaxSpeedUp: 3.5, maxLeanAngle: 45.5)',
+        'dragProgressThreshold: 0.4, flickSpeed: 0.2, freeEdgeGrip: 0.15, '
+        'maxSpeedUp: 3.5, maxLeanAngle: 45.5)',
       );
     });
   });

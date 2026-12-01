@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:page_turn_animation/page_turn_animation.dart';
@@ -33,6 +35,15 @@ class _BookViewerState extends State<BookViewer> {
   /// above the page, or plain paper.
   bool _backs = false;
 
+  /// Whether a drag started near a page's free edge holds the free edge,
+  /// chosen above the pages: within a fifth of the page from it, the edge
+  /// catches up with the finger.
+  bool _holdEdge = false;
+
+  /// How the reader's drag turns the pages.
+  PageTurnDrag get _drag =>
+      _holdEdge ? const PageTurnDrag(freeEdgeGrip: 0.3) : const PageTurnDrag();
+
   /// The edge the pages turn over: on the Book tab, the spine of a book read
   /// left to right.
   PageTurnEdge get _edge => widget.book ? PageTurnEdge.left : _hinge;
@@ -46,13 +57,14 @@ class _BookViewerState extends State<BookViewer> {
   /// The pages. The drag is the view's own; the taps are this app's, a
   /// widget around the view that turns its pages through the controller.
   Widget _buildPages() {
-    return TapToTurn(
+    final pages = TapToTurn(
       controller: _controller,
       edge: _edge,
       child: widget.book
           ? PageTurnView.builder(
               controller: _controller,
               edge: _edge,
+              drag: _drag,
               layout: const PageTurnLayout.book(cover: true),
               itemCount: _pages.length,
               // A page is half as wide, and a left-hand page has the spine
@@ -65,6 +77,7 @@ class _BookViewerState extends State<BookViewer> {
           : PageTurnView.sheets(
               controller: _controller,
               edge: _edge,
+              drag: _drag,
               // The package's standard style, with plain paper
               // paper-coloured.
               style: const PageTurnStyle(backgroundColor: _Palette.reverse),
@@ -75,6 +88,12 @@ class _BookViewerState extends State<BookViewer> {
                   ? (context, index) => _SheetBack(_pages[index])
                   : null,
             ),
+    );
+    // The single page is a sheet of paper's shape, as large as fits; the
+    // book's two pages take the whole space.
+    if (widget.book) return pages;
+    return Center(
+      child: AspectRatio(aspectRatio: 1 / math.sqrt2, child: pages),
     );
   }
 
@@ -92,8 +111,7 @@ class _BookViewerState extends State<BookViewer> {
   }
 
   Widget _buildViewer(BuildContext context) {
-    final small = Theme.of(context).textTheme.bodySmall
-        ?.copyWith(color: _Palette.muted);
+    final small = _smallText(context);
     final vertical = _edge == PageTurnEdge.top || _edge == PageTurnEdge.bottom;
     return Column(
       children: [
@@ -149,17 +167,24 @@ class _BookViewerState extends State<BookViewer> {
                     ),
                   ),
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('Backs of their own', style: small),
-                    Switch(
+              ],
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 16,
+                children: [
+                  if (!widget.book)
+                    _Toggle(
+                      'Backs of their own',
                       value: _backs,
                       onChanged: (backs) => setState(() => _backs = backs),
                     ),
-                  ],
-                ),
-              ],
+                  _Toggle(
+                    'Hold the edge',
+                    value: _holdEdge,
+                    onChanged: (hold) => setState(() => _holdEdge = hold),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -384,7 +409,7 @@ class PageTurnExampleApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Page Turn Animation Example',
+      title: 'page_turn_animation demo',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorSchemeSeed: Colors.brown,
@@ -525,6 +550,30 @@ const List<BookPage> _pages = [
   ),
 ];
 
+/// The style of the viewer's own text around the pages.
+TextStyle? _smallText(BuildContext context) =>
+    Theme.of(context).textTheme.bodySmall?.copyWith(color: _Palette.muted);
+
+/// A setting of the viewer's: [label] and a switch.
+class _Toggle extends StatelessWidget {
+  const _Toggle(this.label, {required this.value, required this.onChanged});
+
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: _smallText(context)),
+        Switch(value: value, onChanged: onChanged),
+      ],
+    );
+  }
+}
+
 /// The back of a sheet whose front is [page]: its icon and title, faint, on
 /// the paper's colour.
 class _SheetBack extends StatelessWidget {
@@ -537,26 +586,31 @@ class _SheetBack extends StatelessWidget {
     return ColoredBox(
       color: _Palette.reverse,
       child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(page.icon, size: 56, color: Colors.brown.shade200),
-            const SizedBox(height: 12),
-            Text(
-              'The back of "${page.title}"',
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(color: Colors.brown.shade300),
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(page.icon, size: 56, color: Colors.brown.shade200),
+              const SizedBox(height: 12),
+              Text(
+                'The back of "${page.title}"',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(color: Colors.brown.shade300),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// One page: its icon, title and text on its colour, laid out [width] wide
-/// and scaled down to fit. With [spine], the book's spine is drawn along its
-/// right side.
+/// One page: its icon, title and text on its colour, inside a margin of 7%
+/// of the page's width, at most 32. The text is laid out as wide as the
+/// margin leaves, but at least 220 and at most [width], and scaled down to
+/// fit. With [spine], the book's spine is drawn along its right side.
 class _PageCard extends StatelessWidget {
   const _PageCard(this.page, {required this.width, required this.spine});
 
@@ -576,42 +630,54 @@ class _PageCard extends StatelessWidget {
       ),
       child: ColoredBox(
         color: page.color,
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: SizedBox(
-                width: width,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(page.icon, size: 56, color: Colors.brown.shade400),
-                    const SizedBox(height: 20),
-                    Text(
-                      page.title,
-                      textAlign: TextAlign.center,
-                      style: text.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: Colors.brown.shade800,
-                      ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final margin = math.min(32.0, constraints.maxWidth * 0.07);
+            return Padding(
+              padding: EdgeInsets.all(margin),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                    width: (constraints.maxWidth - 2 * margin).clamp(
+                      220,
+                      width,
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      page.body,
-                      textAlign: TextAlign.center,
-                      style: text.bodyLarge?.copyWith(
-                        color: Colors.brown.shade700,
-                        height: 1.6,
-                      ),
-                    ),
-                  ],
+                    child: _content(text),
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
+    );
+  }
+
+  Widget _content(TextTheme text) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(page.icon, size: 56, color: Colors.brown.shade400),
+        const SizedBox(height: 20),
+        Text(
+          page.title,
+          textAlign: TextAlign.center,
+          style: text.headlineMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: Colors.brown.shade800,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          page.body,
+          textAlign: TextAlign.center,
+          style: text.bodyLarge?.copyWith(
+            color: Colors.brown.shade700,
+            height: 1.6,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -836,6 +836,7 @@ class _PageTurnViewState extends State<PageTurnView>
               page: _boxOf(sheet.face, context.size!),
               grip: grip,
               style: widget.style,
+              freeEdgeGrip: widget.drag!.freeEdgeGrip,
             ),
       limit: limit,
       readerPage: readerPage,

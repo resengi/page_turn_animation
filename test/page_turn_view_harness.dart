@@ -373,6 +373,7 @@ Widget marked(BuildContext context, int index) => markedPage(index);
     page: page,
     grip: at,
     style: style,
+    freeEdgeGrip: 0,
   );
   ({double progress, double leanAngle}) turn = (
     progress: 0,

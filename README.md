@@ -7,33 +7,9 @@ A Flutter package for pages that turn like paper. `PageTurnView` is a drop-in vi
 [![Publisher](https://img.shields.io/pub/publisher/page_turn_animation.svg)](https://pub.dev/publishers/resengi.io)
 
 
-<table>
-  <tr>
-    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/demo_top_edge.webp" width="200" alt="Top edge demo"></td>
-    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/demo_bottom_edge.webp" width="200" alt="Bottom edge demo"></td>
-    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/demo_left_edge.webp" width="200" alt="Left edge demo"></td>
-    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/demo_right_edge.webp" width="200" alt="Right edge demo"></td>
-  </tr>
-  <tr>
-    <td align="center">Top</td>
-    <td align="center">Bottom</td>
-    <td align="center">Left</td>
-    <td align="center">Right</td>
-  </tr>
-</table>
+<img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/hero_book.webp" width="300" alt="The book layout: the right-hand page dragged over the spine at a slant, then the left-hand page dragged back">
 
-<table>
-  <tr>
-    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/demo_book.webp" width="200" alt="Book demo"></td>
-    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/demo_drag.webp" width="200" alt="Drag demo"></td>
-    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/demo_book_drag.webp" width="200" alt="Book drag demo"></td>
-  </tr>
-  <tr>
-    <td align="center">Book (180°, back image)</td>
-    <td align="center">Drag from anywhere</td>
-    <td align="center">Drag a page back</td>
-  </tr>
-</table>
+**[Try the live demo](https://www.resengi.io/page_turn_animation/)** to turn the pages yourself, in your browser.
 
 ## Features
 
@@ -43,6 +19,7 @@ The view, `PageTurnView`:
 - Pages can be any Flutter widget, captured as a picture when a turn starts (except platform views; see [A Turning Page](#a-turning-page))
 - Pages are live widgets: their buttons, text fields and scrolling work until a page turns
 - Drag a page from anywhere to turn it forward or back; a page the drag holds follows the finger and leans toward a pull at a slant
+- Optionally, a drag started near the free edge holds the free edge, which catches up with the finger (`freeEdgeGrip`)
 - One page at a time, or two facing pages as an open book with an optional cover
 - Every sheet has a back: plain paper, or content of your own, seen as the sheet turns and, in a book, facing the next page
 - A controller to turn the pages from code and read the page shown, and callbacks as each turn starts and ends
@@ -134,9 +111,20 @@ PageTurnView.sheets(
 )
 ```
 
+<table>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/backs_plain.webp" width="240" alt="A page turned slowly, with a plain paper back"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/backs_own.webp" width="240" alt="The same turn, with a back of its own: the page icon and title, faint"></td>
+  </tr>
+  <tr>
+    <td align="center">Plain paper</td>
+    <td align="center">A back of its own</td>
+  </tr>
+</table>
+
 - One sheet at a time, a sheet's back is seen as the sheet turns. In the book layout a turned sheet lies back up, facing the next sheet's front, so each side can hold a month, or each month can face a picture.
 - A side a builder gives null for, and every back where there is no `backBuilder`, is plain paper.
-- The controller, `onPageChanged`, the turn callbacks, `maxTurnTo` and screen readers count positions: the number of sheets turned. One sheet at a time, position k shows the front of sheet k. In the book layout, position k shows the back of sheet k − 1 facing the front of sheet k, so the first position shows the first front alone and the last position the last back alone, and `cover` does not apply.
+- The controller, `onPageChanged`, the turn callbacks, `maxTurnTo` and the position a screen reader is told count positions: the number of sheets turned. One sheet at a time, position k shows the front of sheet k. In the book layout, position k shows the back of sheet k − 1 facing the front of sheet k, so the first position shows the first front alone and the last position the last back alone, and `cover` does not apply. In the book layout a screen reader is told of each side as an item of its own.
 - `preloadPages` keeps the sides at the positions near the one shown built, and the sides a turn to one of them shows, a sheet's back among them.
 
 ### Turning Pages from Code
@@ -158,6 +146,17 @@ controller.previousPage();
 controller.animateToPage(12); // One turn, straight to page 12
 controller.jumpToPage(0); // No turn
 ```
+
+<table>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/app_single.webp" width="240" alt="One page at a time: Next tapped twice, turning a page each time"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/app_book.webp" width="240" alt="The book layout: Next tapped twice, turning a sheet each time"></td>
+  </tr>
+  <tr>
+    <td align="center">One page at a time: <code>nextPage</code>, twice</td>
+    <td align="center">The book layout: <code>nextPage</code>, twice</td>
+  </tr>
+</table>
 
 The controller notifies its listeners when `page`, `hasNextPage`, `hasPreviousPage` or `isAttached` changes, so a page counter and the buttons that turn the pages can listen to it:
 
@@ -183,8 +182,8 @@ ListenableBuilder(
 - `page` is the page a turn started from until that turn ends. The futures that `nextPage`, `previousPage` and `animateToPage` return complete when their turn ends.
 - `hasNextPage` and `hasPreviousPage` say whether the view has pages after and before those it shows. In the book layout the view pairs its pages, so only it knows. Both are false while the controller controls no view, which it does not until its view is built: the controller tells its listeners when it is.
 - A turn asked for while another is in progress ends that one at once and starts from the page it ends on.
-- `nextPage`, `previousPage`, `animateToPage` and `jumpToPage` throw a `StateError` exactly while `isAttached` is false: until a view is built with the controller, while that view's last build threw (a setting that breaks its rule, or an error from `itemBuilder` or `maxTurnTo`), while the controller is given to two views at once, and once it is disposed. Like `setState`, they must not be called during a build.
-- `animateToPage` and `jumpToPage` throw a `RangeError` for a page the view did not have when it was last built: a page added to `itemCount` can be turned to once the view has been built with it, after the next frame.
+- `nextPage`, `previousPage`, `animateToPage` and `jumpToPage` throw a `StateError` exactly while `isAttached` is false: until a view is built with the controller, while that view's last build threw (a setting that breaks its rule, a controller page the view does not have, or an error from a builder or `maxTurnTo`), while the controller is given to two views at once, and once it is disposed. Like `setState`, they must not be called during a build.
+- `animateToPage` and `jumpToPage` throw a `RangeError` for a page the view did not have when it was last built: a page added to `itemCount` (for a view of sheets, a position added by `sheetCount`) can be turned to once the view has been built with it, after the next frame.
 - A controller keeps the reader's place: a view built with a controller that has controlled another starts on the page the reader was on there, as a change of layout does. Dispose the controller once nothing uses it.
 - A view built before its pages exist, with none while they load, shows none and starts where the reader was once it has pages. If they do not include the controller's page, the view throws a `RangeError`, so an app restoring a saved place checks it against the page count first.
 
@@ -222,6 +221,21 @@ PageTurnView.builder(
 )
 ```
 
+<table>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/hinge_top.webp" width="200" alt="A page hinged at the top, dragged up over its hinge"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/hinge_bottom.webp" width="200" alt="A page hinged at the bottom, dragged down over its hinge"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/grip_middle_straight.webp" width="200" alt="A page hinged at the left, dragged left over its hinge"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/hinge_right.webp" width="200" alt="A page hinged at the right, dragged right over its hinge"></td>
+  </tr>
+  <tr>
+    <td align="center">Top</td>
+    <td align="center">Bottom</td>
+    <td align="center">Left</td>
+    <td align="center">Right</td>
+  </tr>
+</table>
+
 ### The Book Layout
 
 `PageTurnLayout.book` lays the pages out as an open book:
@@ -236,15 +250,58 @@ PageTurnView.builder(
 
 Two pages face each other across the spine, which runs through the middle of the view and is the edge the pages turn over. A page turns over the spine and lies down on the facing side, with the next page on its back. Each page is given half of the view.
 
+<table>
+  <tr>
+    <th></th>
+    <th>Forward</th>
+    <th>Back</th>
+  </tr>
+  <tr>
+    <th>One page at a time</th>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/grip_middle_straight.webp" width="200" alt="One page at a time: the page dragged forward over its hinge"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/single_back.webp" width="200" alt="One page at a time: a drag back brings the page before in from out of sight"></td>
+  </tr>
+  <tr>
+    <th>Book</th>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/book_forward.webp" width="200" alt="The book layout: the right-hand page dragged forward over the spine"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/book_back.webp" width="200" alt="The book layout: the left-hand page dragged back over the spine"></td>
+  </tr>
+</table>
+
 - Pages pair up from the first. With `cover: true` the first page stands alone as the book's cover, and the second and third face each other. A page with no page to face has an empty side beside it, where the view draws nothing and a touch also reaches what lies behind the view. A view of sheets lays them out as [Sheets and Their Backs](#sheets-and-their-backs) says.
 - `controller.page` is the lowest of the pages shown, and `nextPage` and `previousPage` turn one sheet.
 - The page that faces the one that turns forward can be dragged back: in a book read left to right, the left-hand page.
 - `backTurn` sets how a turn back that runs on its own is drawn. `PageTurnBackTurn.reversed`, the default, plays the forward turn backward. `PageTurnBackTurn.turnedOver` lifts the facing page and turns it over the spine, as a drag back does.
-- The layout can change on a live view, for instance when the screen is turned: the view goes on showing the page it showed (for a view of sheets, the position, or the last the new layout has), and the pages keep their state.
+- The layout can change on a live view, for instance when the screen is turned: the view goes on showing the reader's page, the one it started on or was asked to show or else the lowest it showed (for a view of sheets, the position, or the last the new layout has), and the pages keep their state.
 
 ### Dragging
 
-The reader drags a page to turn it: toward the side of the edge the pages turn over to go forward, and the other way to go back. A drag claimed on the page it turns holds the paper where the view claims it, a little way into the finger's move, and keeps it under the finger: the page follows the finger and leans toward a pull at a slant. Any other drag turns its page through the drag box, where the finger's way through a share of the page's length sets how far the page is turned: a drag back in the single layout, whose page comes from out of sight, and a drag claimed off the page it turns. A page let go turns on or falls back.
+The reader drags a page to turn it: toward the side of the edge the pages turn over to go forward, and the other way to go back. A drag goes back only where the move by which the view claims it goes further back than across. A drag claimed on the page it turns holds the paper where the view claims it, a little way into the finger's move, and keeps it under the finger: the page follows the finger and leans toward a pull at a slant. Claimed within `freeEdgeGrip` of the free edge, it holds the free edge instead, which catches up with the finger at a `maxSpeedUp` above 1. Any other drag turns its page through the drag box, where the finger's way through a share of the page's length sets how far the page is turned: a drag back in the single layout, whose page comes from out of sight, and a drag claimed off the page it turns. A page let go turns on or falls back.
+
+<table>
+  <tr>
+    <th></th>
+    <th>Gripped at the free edge</th>
+    <th>In the middle</th>
+    <th>Near the hinge</th>
+  </tr>
+  <tr>
+    <th>Pulled straight</th>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/grip_edge_straight.webp" width="200" alt="Gripped at the free edge, pulled straight"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/grip_middle_straight.webp" width="200" alt="Gripped in the middle, pulled straight"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/grip_hinge_straight.webp" width="200" alt="Gripped near the hinge, pulled straight"></td>
+  </tr>
+  <tr>
+    <th>Pulled at a slant</th>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/grip_edge_slant.webp" width="200" alt="Gripped at the free edge, pulled at a slant"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/grip_middle_slant.webp" width="200" alt="Gripped in the middle, pulled at a slant"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/grip_hinge_slant.webp" width="200" alt="Gripped near the hinge, pulled at a slant"></td>
+  </tr>
+</table>
+
+The page a drag holds follows the finger both ways: here it is pulled in, back out, in again, then let go.
+
+<img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/follow.webp" width="240" alt="A held page following the finger in, back out and in again, then let go">
 
 `PageTurnDrag` holds the drag's settings:
 
@@ -256,14 +313,30 @@ PageTurnView.builder(
 )
 ```
 
-| Setting | Default | What it sets |
-|---------|---------|--------------|
-| `dragCurve` | `Curves.linear` | How the finger's way through the drag box maps to how far the page is turned |
-| `dragBoxFraction` | `0.7` | The share of the page's length that a drag through the drag box covers to turn the page all the way |
-| `dragProgressThreshold` | `0.3` | How far a page let go without a flick must have come to turn on |
-| `flickSpeed` | `0.1` | The speed of a flick, in page lengths a second; a flick decides by its direction |
-| `nearEdgeMaxSpeedUp` | `2` | How many times the finger's speed the paper moves at most, for a drag that starts nearer the hinge than the page turn can hold |
-| `maxLeanAngle` | `90` | How far a page the drag holds leans toward a pull at a slant, at most, in degrees; at `0` it does not lean, and only the part of a pull toward the hinge turns it |
+| Setting | Default | Range | What it sets |
+|---------|---------|-------|--------------|
+| `dragCurve` | `Curves.linear` | Any curve | How the finger's way through the drag box maps to how far the page is turned |
+| `dragBoxFraction` | `0.7` | Above 0, finite | The share of the page's length that a drag through the drag box covers to turn the page all the way |
+| `dragProgressThreshold` | `0.3` | Above 0, at most 1 | How far a page let go without a flick must have come to turn on: this share of the pull that brings the held paper to the hinge, or of the drag box |
+| `flickSpeed` | `0.1` | Above 0, finite | The speed of a flick, in page lengths a second; a flick decides by its direction |
+| `freeEdgeGrip` | `0` | 0 to 1 | The share of the page's length, in from its free edge, within which a drag holds the free edge: the edge catches up with the finger, starting `maxSpeedUp` times as fast and slowing to its speed as it arrives, and follows it from there; at a `maxSpeedUp` of 1 it stays as far behind as it started. Whether a drag holds the free edge is settled while its page lies flat |
+| `maxSpeedUp` | `2` | At least 1; `double.infinity` for no limit | How many times the finger's speed held paper that isn't under the finger moves at most: the free edge catching up (`freeEdgeGrip`), or the nearest paper the turn can hold, a tenth of the page's length from the hinge, for a drag that starts nearer the hinge than that |
+| `maxLeanAngle` | `90` | 0 to 90 | How far a page the drag holds leans toward a pull at a slant, at most, in degrees; at `0` it does not lean, and only the part of a pull toward the hinge turns it |
+
+The view checks the settings as it is built and throws an `ArgumentError` naming the first that is out of its range.
+
+The same drag, gripped a little in from the free edge, with `freeEdgeGrip` at its default and at 0.2:
+
+<table>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/hold_off.webp" width="240" alt="Gripped a little in from the free edge: the paper under the finger is held"></td>
+    <td><img src="https://raw.githubusercontent.com/resengi/page_turn_animation/main/assets/hold_on.webp" width="240" alt="The same drag with freeEdgeGrip 0.2: the free edge is held and catches up with the finger"></td>
+  </tr>
+  <tr>
+    <td align="center"><code>freeEdgeGrip: 0</code></td>
+    <td align="center"><code>freeEdgeGrip: 0.2</code></td>
+  </tr>
+</table>
 
 With `drag: null` the view takes no drags, and is turned by the controller alone. Where the view loses its size, a page a finger holds falls back at once, and the rest of that drag turns nothing.
 
@@ -277,7 +350,7 @@ Inside a widget that scrolls the way the pages turn, such as a `PageView` or a `
 
 ### Limiting a Turn
 
-`maxTurnTo` says how far the reader may turn toward a page, from 0 to 1. At 1 the turn can land on it; at 0 the page shown stays flat; in between, a drag turns the page no further than that share of the turn, and it falls back when let go.
+`maxTurnTo` says how far the reader may turn toward a page, from 0 to 1. At 1 the turn can land on it; at 0 the page shown stays flat; in between, a drag turns the page no further than that share of the turn, and it falls back when let go. A value outside 0 to 1 throws an `ArgumentError` naming the page.
 
 ```dart
 PageTurnView.builder(
@@ -363,12 +436,12 @@ A tap on a widget in a page that takes taps itself, such as a button, goes to th
 
 ### Timing and Style
 
-A turn that runs on its own takes `duration`, 650 milliseconds unless you set it, and follows `curve`, `Curves.decelerate` unless you set it. Where less motion is asked for, by the device's accessibility settings or by the app through `MediaQuery.disableAnimations`, such a turn ends at once. `style` is the `PageTurnStyle` the turning page is drawn with; see [Customization](#customization).
+A turn that runs on its own takes `duration`, 650 milliseconds unless you set it: all of it from the controller or a screen reader, and its share for a page let go part-way. It follows `curve`, `Curves.decelerate` unless you set it. A negative `duration` throws an `ArgumentError`. Where less motion is asked for, by the device's accessibility settings or by the app through `MediaQuery.disableAnimations`, such a turn ends at once. `style` is the `PageTurnStyle` the turning page is drawn with; see [Customization](#customization).
 
 ### A Turning Page
 
 - While a page turns it is drawn from a picture of it, and of the page on its back, taken when the turn is first drawn and again when the view's size or the screen's pixel ratio changes, so content that moves, such as a video or a running animation, does not move on the turning page. A back of plain paper needs no picture.
-- The picture is taken at the screen's pixel ratio, so a view shown larger than its own size, as when zoomed in or scaled up by a `FittedBox`, turns a softer page than the one at rest. A picture is held only while the page turns and freed when the turn ends: about a screenful of pixels, 4 bytes each, for a view that fills the screen (about 10 MB on a 1080 × 2400 phone), more for a view larger than the screen.
+- The picture is taken at the screen's pixel ratio, so a view shown larger than its own size, as when zoomed in or scaled up by a `FittedBox`, turns a softer page than the one at rest. A picture is held only while the page turns and freed when the turn ends: about a screenful of pixels, 4 bytes each, for a view that fills the screen (about 10 MB on a 1080 × 2400 phone), twice that one page at a time for a sheet with a back of its own, whose back is pictured too, and more for a view larger than the screen.
 - The picture is of the page's own box: what a page paints outside it, such as a shadow, is not on the turning page.
 - A page that cannot be made into a picture, such as one that holds a platform view Flutter draws as a layer of its own (a `PlatformViewLayer`), as on iOS and the web, has the failure reported once for the turn, naming the page (for a platform view, a `FlutterError` saying so), and the turn runs undrawn, the pages on its sheet out of sight until it ends.
 - The turning page is drawn past the view's bounds: past the hinge and past its sides, further where it leans, and a little past its free edge ([how far](#basic-animation-stack-pattern)). Wrap the view in a `ClipRect` to keep the page inside.
@@ -535,7 +608,7 @@ Short of 360, the part nearest the hinge lands first and the far part of the pag
 
 ### The Back of the Page
 
-The `backImage` parameter puts an image on the back of the page. It shows wherever the page's back faces the viewer as it turns, stretched over the page like the front image, with the shading over it. It reads correctly once the page has turned 180°, lying beside the stack, on every edge: in a book, for instance, the back of a right-hand page is the left-hand page that follows. In either direction it is the back of the page that turns: a backward turn starts where the forward turn ends, at 180° with the page lying beside the stack, its back showing. Without a `backImage`, the back is the plain `backgroundColor`.
+The `backImage` parameter puts an image on the back of the page. It shows wherever the page's back faces the viewer as it turns, stretched over the page like the front image, with the shading over it. It reads correctly once the page has turned 180°, lying beside the stack, on every edge: in a book, for instance, the back of a right-hand page is the left-hand page that follows. In either direction it is the back of the page that turns: a backward turn starts where the forward turn ends, so at a completion angle of 180 with the page lying beside the stack, its back showing. Without a `backImage`, the back is the plain `backgroundColor`.
 
 ```dart
 PageTurnAnimation(
@@ -544,6 +617,7 @@ PageTurnAnimation(
   animation: controller,
   direction: PageTurnDirection.forward,
   edge: PageTurnEdge.left,
+  completionAngle: 180,
 )
 ```
 
@@ -813,7 +887,7 @@ The settings of the reader's drag on a `PageTurnView`, compared by value (`==`),
 
 ### PageTurnAnimation
 
-The main widget for displaying the page turn effect.
+Draws one page turn of an image you supply, driven by your animation, for a transition of your own. See [Drawing a Turn Yourself with PageTurnAnimation](#drawing-a-turn-yourself-with-pageturnanimation).
 
 ```dart
 const PageTurnAnimation({
