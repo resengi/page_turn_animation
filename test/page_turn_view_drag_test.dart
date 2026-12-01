@@ -1515,7 +1515,7 @@ void main() {
             'freeEdgeGrip',
             (drag) => drag.freeEdgeGrip,
             0.25,
-            custom.copyWith(freeEdgeGrip: 0.35),
+            custom.copyWith(freeEdgeGrip: 0.25),
           ),
           (
             'maxSpeedUp',
