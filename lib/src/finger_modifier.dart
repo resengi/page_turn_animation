@@ -5,84 +5,62 @@ import 'page_turn_hinge.dart';
 
 /// The finger modifier: how a turn started with the finger at [fingerStart]
 /// changes the turn at progress [t] (0 to 1) with the completion [angle] θ in
-/// radians. The tuned numbers it uses are in [PageTurnConstants], named below
-/// without the class name.
+/// radians. Its tuned numbers are in [PageTurnConstants], named below without
+/// the class name.
 ///
-/// [fingerStart] f is the finger's place on the page as a share of its length
-/// from the free edge, above 0, so the finger is at paper position s_f = 1 − f
-/// (s runs from 0 at the hinge to 1 at the free edge). The turn's direction is
-/// θ·ρ(t) + shape(s, t), its hinge side's turn and the roll and countercurl
-/// beyond it (the painter's `stripEnds`). The finger start changes three
-/// things about it:
+/// [fingerStart] f is the finger's place as a share of the page's length from
+/// the free edge, above 0, so the finger is at paper position s_f = 1 − f (s
+/// from 0 at the hinge to 1 at the free edge). The turn's direction
+/// θ·ρ(t) + shape(s, t) (the painter's `stripEnds`) becomes
 ///
 /// ```
 /// ψ(s) = θ·ρ(τ) + v·shape(s, τ) + arch(s)
 /// ```
 ///
-/// the turn runs on its own `clock` τ, only `curlShare` v of its shape
-/// applies, and `arch` adds the finger's arch. It is skipped at the standard
-/// finger start (0), where τ = t, v = 1 and there is no arch; toward f = 0 it
-/// nears that.
+/// on the turn's own `clock` τ, with `curlShare` v of its shape and the
+/// finger's `arch`. At f = 0, τ = t, v = 1 and there is no arch.
 ///
-/// First the finger pushes the page toward the hinge and an arch forms behind
-/// it while the free edge stays on the desk: forming, on its own clock g from
-/// 0 to 1. Then the page lifts off and turns: on the clock x from 0 to 1.
-/// Both come from t. The page lifts off at
+/// The finger first pushes the page into an arch while the free edge stays on
+/// the desk (forming, on the clock g from 0 to 1), then the page lifts off
+/// and turns (on the clock x from 0 to 1), at
 ///
 /// ```
 /// t_L = liftOffScale·f² / (f² + liftOffKnee)·(1 − f)^liftOffNearHinge
 /// ```
 ///
-/// within the first fifth of the turn: latest for a finger start near 0.4 and
-/// earlier toward the free edge and the hinge, where forming moves the page
-/// less. x is how far t is past it, eased in over the handover,
-/// t_L ± handover·t_L, and forming runs on what is left:
+/// within the first fifth of the turn. x is how far t is past it, eased in
+/// over the handover, and forming runs on what is left:
 ///
 /// ```
 /// x = past(t − t_L, handover·t_L) / (1 − t_L)    g = (t − x·(1 − t_L)) / t_L
 /// ```
 ///
-/// So the finger's push slows to a stop as the page's rotation picks up, and
-/// nothing changes speed at once. past(u, e) is 0 up to u = −e and u from
-/// u = e, rising with smootherstep's slope between.
+/// So the push slows to a stop as the rotation picks up. past(u, e) is 0 up to
+/// u = −e and u from u = e, rising with smootherstep's slope between.
 ///
-/// While forming the page is given by its height above the desk along the
-/// paper, z(s), with the free edge at height 0, and ψ = asin(z'). It has
-/// three parts:
+/// While forming, the page is its height z(s) above the desk, and
+/// ψ = asin(z'):
 ///
-/// - From the hinge to the arch's top, archTopAt of the way to the finger,
-///   z' ∝ (ε + wⁿ)(1 − w^K) (w the share of the way to the top), with the
-///   arch's mean slope. With a the arch's tallness, its mean slope over
-///   archTallSlope, n = archPowerLow − archPowerDrop·a,
+/// - From the hinge to the arch's top, archTopAt of the way to the finger:
+///   z' ∝ (ε + wⁿ)(1 − w^K), w the share of the way to the top. With a the
+///   arch's mean slope over archTallSlope, n = archPowerLow − archPowerDrop·a,
 ///   ε = archBulgeLow + archBulgeGrowth·a² and
-///   K = archRoundingLow + archRoundingGrowth·a: a bulge just behind the top
-///   while the arch is low, an even climb from along the stack, rounding over
-///   the top, once it is tall.
-/// - From the top to the finger, a quick turn from level to S, the tail's
-///   slope at the finger, over the first farSideTurn of the way
-///   (z' = −S·q(2 − q)), then straight at S into the tail, so there is no
-///   bend at the finger.
-/// - From the finger to the free edge (v = (s − s_f)/f), z = h·(1 − v/c)₊^m:
-///   the tail leaves the desk at v = c and lies flat beyond it. c moves out
-///   from tailLiftedAtStart to the edge by g = tailReachAt (eased by
-///   tailReachEase) with the tail touching down smoothly (m = 2), and then m
-///   eases to 1, a straight tail, by g = tailStraightBy. So the tail starts
-///   mostly on the desk, curving up to the finger, is drawn in and unfurls,
-///   and is straight with only the edge on the desk just before lift-off.
+///   K = archRoundingLow + archRoundingGrowth·a.
+/// - From the top to the finger: from level to S, the tail's slope at the
+///   finger, over the first farSideTurn of the way (z' = −S·q(2 − q)), then
+///   straight at S.
+/// - From the finger to the free edge (v = (s − s_f)/f): z = h·(1 − v/c)₊^m.
+///   c moves from tailLiftedAtStart to the edge by g = tailReachAt (eased by
+///   tailReachEase), with m = 2, then m eases to 1 by g = tailStraightBy.
 ///
 /// The arch's top rises to archHeight·s_f·smootherstep(f/archFullFrom)·
-/// g^archLateness, smaller as the finger nears the hinge and less near the
-/// free edge, and the finger's height h is what lets the far side run
-/// straight into the tail: top − h = (1 − farSideTurn/3)·S·(1 − archTopAt)·s_f
-/// with S = h·m/(c·f). The top stays low and rises late, so while the tail
-/// straightens and the finger rises the arch takes up paper fast enough that
-/// the finger's place on the page only moves toward the hinge and the free
-/// edge only slides in; and the tail is straight before the rotation lifts
-/// the free edge off the desk.
+/// g^archLateness, and the finger's height h lets the far side run straight
+/// into the tail: top − h = (1 − farSideTurn/3)·S·(1 − archTopAt)·s_f with
+/// S = h·m/(c·f). So the gripped spot only moves toward the hinge, and the
+/// tail is straight before the free edge lifts.
 ///
 /// After lift-off, with F the forming shape, h₀ = F(0) its direction at the
-/// hinge and C = F − h₀ its shape from there, C⁺ = max(0, C) where it stands
-/// above the hinge's direction, and q = hingeSooner:
+/// hinge and C = F − h₀, C⁺ = max(0, C), and q = hingeSooner:
 ///
 /// ```
 /// P = λ·(1 − (1 − x^swingEase)^(swingSpread·q^w)) + (1 − λ)·ρ(x)
@@ -95,20 +73,11 @@ import 'page_turn_hinge.dart';
 /// λ = smootherstep(f / leadFrom)    w = (2π − θ) / π
 /// ```
 ///
-/// P is how far the whole page has rotated about the hinge, from 0 at
-/// lift-off to 1. It starts at rest and, like the turn's own hinge side, runs
-/// slow early and quick late toward 360°, where the end of the turn is behind
-/// the stack, and evenly eased toward 180°. The arch opens (u), the rise by
-/// the hinge settles more slowly (u_h), so no point turns back further than
-/// the turn itself turns it, and the turn's own curl comes in (v), all as P
-/// goes, so they move with the rotation instead of each at its own pace. Once
-/// v is 1 the page is the turn at τ, and at the end the turn itself. Near the
-/// free edge (λ toward 0) the rotation follows the turn's own pace and every
-/// ramp is done at once, so the page is the turn.
-///
-/// x, g and ρ(τ) run from 0 to 1; they are clamped to that, so rounding
-/// cannot carry them past their ends. A finger start under leastFingerStart
-/// is taken as that.
+/// P is how far the page has rotated about the hinge since lift-off. The arch
+/// opens (u), the rise by the hinge settles later (u_h), so no point turns
+/// back, and the turn's own curl comes in (v), all as P goes. Near the free
+/// edge (λ toward 0) the page is the turn itself. x, g and ρ(τ) are clamped
+/// to 0 to 1, and a finger start under leastFingerStart is taken as that.
 ({double clock, double curlShare, double Function(double s) arch})
 fingerModifier({
   required double t,

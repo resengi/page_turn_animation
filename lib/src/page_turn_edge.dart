@@ -1,113 +1,79 @@
-import 'package:flutter/painting.dart';
+import 'dart:ui' show Offset;
 
-/// The edge of the image where the page turn "hinge" is located.
+/// The edge a page turns over: its hinge, where a book or a pad is bound.
 ///
-/// This determines which edge the page curls over during the animation,
-/// similar to where a physical book or notepad would be bound.
+/// With [PageTurnDirection], it sets how the page moves:
 ///
-/// Combined with [PageTurnDirection], this gives full control over the animation:
+/// | Edge | Direction | How the page moves |
+/// |------|-----------|--------------------|
+/// | [top] | forward | Curls up and away over the top edge |
+/// | [top] | backward | Curls down into view from the top edge |
+/// | [bottom] | forward | Curls down and away over the bottom edge |
+/// | [bottom] | backward | Curls up into view from the bottom edge |
+/// | [left] | forward | Curls left and away over the left edge |
+/// | [left] | backward | Curls right into view from the left edge |
+/// | [right] | forward | Curls right and away over the right edge |
+/// | [right] | backward | Curls left into view from the right edge |
 ///
-/// | Edge | Direction | Visual Effect |
-/// |------|-----------|---------------|
-/// | [top] | forward | Page curls up and away over top edge |
-/// | [top] | backward | Page curls down into view from top edge |
-/// | [bottom] | forward | Page curls down and away over bottom edge |
-/// | [bottom] | backward | Page curls up into view from bottom edge |
-/// | [left] | forward | Page curls left and away over left edge |
-/// | [left] | backward | Page curls right into view from left edge |
-/// | [right] | forward | Page curls right and away over right edge |
-/// | [right] | backward | Page curls left into view from right edge |
-///
-/// Example:
 /// ```dart
-/// // A book read left to right (hinge on the left, the page turning over to
-/// // the left)
+/// // A book read left to right: its right-hand page turns over its left
+/// // edge, the spine.
 /// PageTurnAnimation(
-///   image: capturedImage,
+///   image: pageImage,
 ///   animation: controller,
 ///   direction: PageTurnDirection.forward,
 ///   edge: PageTurnEdge.left,
 /// )
-///
-/// // A wall calendar (hinge at the top, the page turning up and over)
-/// PageTurnAnimation(
-///   image: capturedImage,
-///   animation: controller,
-///   direction: PageTurnDirection.forward,
-///   edge: PageTurnEdge.top,
-/// )
 /// ```
 enum PageTurnEdge {
-  /// Hinge at top edge. Page curls over the top.
-  ///
-  /// This is the default behavior, similar to a top-bound notepad or a wall
-  /// calendar.
+  /// The top edge, as of a notepad or a wall calendar. [PageTurnAnimation]
+  /// turns its page over it unless given another edge.
   top,
 
-  /// Hinge at bottom edge. Page curls over the bottom.
-  ///
-  /// Similar to a bottom-bound pad.
+  /// The bottom edge, as of a pad bound at the bottom.
   bottom,
 
-  /// Hinge at left edge. Page curls over the left side.
-  ///
-  /// Similar to a book read left to right, the standard Western book: its
-  /// right-hand page turns over its left edge, the spine.
+  /// The left edge, as of a book read left to right: its right-hand page
+  /// turns over its left edge, the spine.
   left,
 
-  /// Hinge at right edge. Page curls over the right side.
-  ///
-  /// Similar to a book read right to left, such as manga.
+  /// The right edge, as of a book read right to left, such as manga.
   right,
 }
 
-/// Extension providing helper properties for [PageTurnEdge].
+/// How a [PageTurnEdge] lays the page's length and its hinge on screen: what
+/// an app measures its own drag on a [PageTurnAnimation] with
+/// ([PageTurnDragProgress]).
 ///
-/// These properties are used internally by the page turn painter
-/// to determine coordinate mapping and rendering behavior.
+/// ```dart
+/// // How far a touch at `position` on a page of `size` is from the hinge.
+/// final length = edge.isVerticalAxis ? size.height : size.width;
+/// final onAxis = edge.isVerticalAxis ? position.dy : position.dx;
+/// final fromHinge = edge.requiresCoordinateFlip ? length - onAxis : onAxis;
+/// ```
 extension PageTurnEdgeExtension on PageTurnEdge {
-  /// Whether this edge uses a vertical animation axis.
-  ///
-  /// - `true` for [top] and [bottom]: segments are horizontal strips
-  /// - `false` for [left] and [right]: segments are vertical strips
+  /// Whether the page's length runs down the screen: true for [top] and
+  /// [bottom], whose hinges run across it.
   bool get isVerticalAxis =>
       this == PageTurnEdge.top || this == PageTurnEdge.bottom;
 
-  /// Whether coordinates need to be calculated from the far edge.
-  ///
-  /// - `true` for [bottom] and [right]: measure from bottom/right
-  /// - `false` for [top] and [left]: measure from top/left
+  /// Whether the hinge is on the far side of the screen, so that distances
+  /// from it are measured back from the screen's bottom or right: true for
+  /// [bottom] and [right].
   bool get requiresCoordinateFlip =>
       this == PageTurnEdge.bottom || this == PageTurnEdge.right;
 
-  /// The alignment of the middle of the edge the page turns over.
-  ///
-  /// Not used by the page turn: its shadows come from a lamp over the hinge
-  /// (`PageTurnStyle.lampDistanceFromPage`).
-  @Deprecated(
-    'Not used by the page turn: its shadows come from a lamp over the hinge '
-    '(PageTurnStyle.lampDistanceFromPage).',
-  )
-  Alignment get shadowGradientBegin => switch (this) {
-    PageTurnEdge.top => Alignment.topCenter,
-    PageTurnEdge.bottom => Alignment.bottomCenter,
-    PageTurnEdge.left => Alignment.centerLeft,
-    PageTurnEdge.right => Alignment.centerRight,
-  };
-
-  /// The alignment of the middle of the edge opposite the one the page turns
-  /// over.
-  ///
-  /// Not used by the page turn: its shadows come from a lamp over the hinge
-  /// (`PageTurnStyle.lampDistanceFromPage`).
-  @Deprecated(
-    'Not used by the page turn: its shadows come from a lamp over the hinge '
-    '(PageTurnStyle.lampDistanceFromPage).',
-  )
-  Alignment get shadowGradientEnd => switch (this) {
-    PageTurnEdge.top => Alignment.bottomCenter,
-    PageTurnEdge.bottom => Alignment.topCenter,
-    PageTurnEdge.left => Alignment.centerRight,
-    PageTurnEdge.right => Alignment.centerLeft,
-  };
+  /// [moved], a move on screen, taken apart for a page that turns over this
+  /// edge: how far it goes toward the hinge, and how far along the hinge
+  /// toward its far end (down the screen for [left] and [right], to the right
+  /// for [top] and [bottom]).
+  ({double toward, double alongHinge}) apart(Offset moved) {
+    final (alongPage, alongHinge) = isVerticalAxis
+        ? (moved.dy, moved.dx)
+        : (moved.dx, moved.dy);
+    return (
+      toward: requiresCoordinateFlip ? alongPage : -alongPage,
+      alongHinge: alongHinge,
+    );
+  }
 }

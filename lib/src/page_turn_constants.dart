@@ -1,22 +1,14 @@
 /// The tuned numbers in the page turn's math, each with what it controls.
 ///
-/// The formulas they appear in are in `PageTurnPainter.stripEnds` (the turn
-/// and its perspective) and `fingerModifier` (the finger start). Numbers that
-/// are part of a formula's definition rather than tuned (π, the coefficients
-/// of smootherstep and its integral, the tail touching down as a parabola and
-/// ending straight) stay in the formulas.
-///
-/// The finger start's numbers work together so the page moves on screen
-/// without bursts, the pressed spot only moves toward the hinge, the free
-/// edge only slides in while it is on the desk and the tail is straight when
-/// the free edge lifts. Changing one can break these, so they are tuned as a
-/// set: each set is scored by how far the worst of these motion checks goes
-/// past a target, over completion angles from 180° to 360°, curl intensities
-/// from 0.25 to 4 and finger starts from 0.05 to 0.9. The checks, which the
-/// finger motion tests run: in a timed turn, the fastest any point moves and
-/// the sharpest change of its pace, each against the standard turn; in a
-/// drag, the pressed spot moving back out and how far the page moves per
-/// pixel; and the tail's bend when the free edge lifts.
+/// The formulas they appear in are in `PageTurnPainter.stripEnds` and
+/// `fingerModifier`; numbers that define a formula rather than tune it stay
+/// in the formulas. The finger start's numbers are tuned as a set, so that
+/// the page moves without bursts, the gripped spot only moves toward the
+/// hinge and the tail is straight when the free edge lifts, over completion
+/// angles from 180° to 360°, curl intensities from 0.25 to 4 and finger
+/// starts from 0.1 to 0.9. The finger motion tests check them at 180°, 270°
+/// and 360°, curl intensities of 0.25 and 4 and finger starts of 0.1, 0.3,
+/// 0.6 and 0.9. Changing one can break them.
 abstract final class PageTurnConstants {
   // Perspective.
 
@@ -27,6 +19,34 @@ abstract final class PageTurnConstants {
   /// Where along the page the camera is, as a share of its length from the
   /// hinge: over its centre.
   static const double cameraAlong = 0.5;
+
+  /// How far apart the points the page is drawn through are, in page lengths,
+  /// along its slices' lines and edges, and how wide a band a slice is laid in
+  /// at most: close enough for the image laid over each triangle to follow the
+  /// perspective. [perspectiveTolerance] may space them further.
+  static const double slicePointSpacing = 0.1;
+
+  /// How far, in logical pixels, spacing the points along a line further than
+  /// [slicePointSpacing] may move the image from where the camera sees it.
+  /// Larger draws faster, but thin lines in the image can break where
+  /// triangles meet.
+  static const double perspectiveTolerance = 1 / 8;
+
+  /// The least thickness, in logical pixels, of a triangle whose corners'
+  /// colours are blended across it; a thinner one is drawn in their mean, as
+  /// the rasterizer can blend a nearly flat triangle far darker or lighter
+  /// than any of its corners.
+  static const double leastBlendedThickness = 1 / 64;
+
+  /// How little two slices may overlap on the canvas, in square logical
+  /// pixels, and be painted in either order: rounding makes slices that only
+  /// meet overlap by far less.
+  static const double overlapTolerance = 1e-6;
+
+  /// How near the held spot's line a point may be, in page lengths, and lie on
+  /// it with no angle about it (the leaned page's painting order), as rounding
+  /// puts its own points there.
+  static const double axisTolerance = 1e-9;
 
   // The standard turn: ψ(s) = θ·ρ + R·(1 − (1 − sᵃ)ᵇ) − C·s^[countercurlPower].
 
@@ -79,6 +99,18 @@ abstract final class PageTurnConstants {
   /// λ = smootherstep(f / this) falls to 0 toward the free edge, where the
   /// rotation follows the turn's own pace and every ramp is done at once.
   static const double leadFrom = 0.15;
+
+  // The lean: limits.
+
+  /// The least lean angle, in degrees either way, a page is leaned at; nearer
+  /// 0 its fan point lies so far off that rounding loses where the paper lies,
+  /// and the straight turn is within 1.2e-5 page lengths of it.
+  static const double leastLeanAngle = 1e-4;
+
+  /// The share of a turn, at its end, over which a leaned page's lean eases
+  /// out where the turn ends behind the stack, so it ends as the straight turn
+  /// does, just hidden.
+  static const double leanEaseOut = 0.3;
 
   // The finger start: when the page lifts off.
 
@@ -198,54 +230,47 @@ abstract final class PageTurnConstants {
 
   // The drag.
 
-  /// The stretch at the start of a drag, in page lengths of the finger's
-  /// travel, over which PageTurnDragProgress spreads the page's lift: the page
-  /// rises toward the camera before the pressed spot moves across the screen,
-  /// so the turn rises evenly over this stretch instead of on the first pixel,
-  /// and keeps the pressed spot under the finger from there on.
+  /// The finger's travel at the start of a drag, in page lengths, over which
+  /// PageTurnDragProgress spreads the page's lift toward the camera, rather
+  /// than on the first pixel.
   static const double dragLiftSpread = 0.03;
+
+  /// The most progress a drag moves through per page length of the finger's
+  /// travel, where keeping the pressed spot under the finger would move
+  /// faster, as while the page swings up and the spot rises without moving
+  /// across the screen. Just above the fastest a drag goes otherwise with the
+  /// standard style, so it changes only drags that would jump.
+  static const double dragMostPace = 16;
 
   // Shadows: from a lamp along the hinge, PageTurnStyle.lampDistanceFromPage
   // page lengths above it.
 
   /// How much darker paper turned edge-on to the lamp is drawn than flat
   /// paper, as a share of the style's shadow opacity: the light in the room
-  /// keeps it from going as dark as the page's shadow.
+  /// keeps it from going fully dark.
   static const double shadingStrength = 0.6;
 
-  /// How much lighter the page's shadow is per page length between the paper
-  /// casting it and where it falls: a part of the lamp hidden by paper d page
-  /// lengths away darkens by 1 / (1 + this·d) of the shadow's opacity.
-  static const double shadowFade = 1.5;
+  /// How far from where it meets the stack's top, in page lengths, paper laid
+  /// on the top turns from the shading of the paper it was turned up from to
+  /// that of flat paper.
+  static const double foldSoftening = 0.05;
 
-  /// How wide the shadow's soft edge is for paper a page length from where it
-  /// falls, in blur radii. It sets the lamp's width across the hinge.
-  static const double softEdgePerBlurRadius = 2;
-
-  /// The least darkness, as a share of full opacity, a shadow or shading is
-  /// drawn at: lighter than half a step of 8-bit colour, which rounds to
-  /// nothing, it is left out and not drawn.
+  /// The least darkness, as a share of full opacity, the shading is drawn at:
+  /// lighter rounds to nothing in 8-bit colour.
   static const double leastShadowDarkness = 1 / 512;
-
-  /// The least width of the lamp across the hinge, in page lengths: a blur
-  /// radius of 0 gives a lamp this narrow, a point for any purpose, so the
-  /// shadow's edge is sharp. The share of the lamp the page hides is measured
-  /// over its width, which this keeps from being 0.
-  static const double leastLampWidth = 1e-9;
 
   /// How far along each surface from the hinge the page's shadow falls, in
   /// page lengths: over the page's own place on the stack, and as far beyond
   /// the hinge on the surface the page lands on.
   static const double shadowReach = 1;
 
-  /// The logical pixels between the points along a surface where the page's
-  /// shadow is worked out; it is drawn as a gradient through them.
-  static const double shadowSampleSpacing = 1;
+  /// How dark the page's shadow on the surfaces under it is, as a share of the
+  /// style's shadow opacity: one darkness for all of it, between a lamp's
+  /// darker shadow under low paper and lighter one under high paper.
+  static const double surfaceShadowStrength = 0.6;
 
-  /// How far above a point, in page lengths, paper must be to hide any of the
-  /// lamp from it; paper nearer than this lies on it. The page always passes
-  /// through the hinge, where it meets the surfaces exactly: there the line
-  /// from a point through the paper to the lamp has no direction, which this
-  /// leaves out. It is far below a pixel.
+  /// How far above a surface, in page lengths, paper must be to cast its
+  /// shadow on it: paper nearer lies on it, and rounding could otherwise cast
+  /// its shadow under itself.
   static const double shadowTouchTolerance = 1e-9;
 }

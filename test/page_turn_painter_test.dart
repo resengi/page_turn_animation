@@ -1,513 +1,356 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:page_turn_animation/page_turn_animation.dart';
+import 'package:page_turn_animation/src/page_turn_lean.dart';
 import 'package:page_turn_animation/src/page_turn_painter.dart';
 
-// Helper to create a test image
-Future<ui.Image> createTestImage({
-  int width = 100,
-  int height = 100,
-  Color color = Colors.blue,
-}) async {
-  final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder);
-  final paint = Paint()..color = color;
-  canvas.drawRect(
-    Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
-    paint,
-  );
-  final picture = recorder.endRecording();
-  return picture.toImage(width, height);
-}
+import 'colors.dart';
+import 'drawing_support.dart';
 
 void main() {
   group('PageTurnPainter', () {
     late ui.Image testImage;
 
     setUpAll(() async {
-      testImage = await createTestImage();
+      testImage = await plainImage(Colors.blue);
     });
 
     tearDownAll(() {
       testImage.dispose();
     });
 
-    group('shouldRepaint', () {
-      test('returns true when progress changes', () {
-        final painter1 = PageTurnPainter(
-          image: testImage,
-          progress: 0.0,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final painter2 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        expect(painter1.shouldRepaint(painter2), isTrue);
-      });
-
-      test('returns true when direction changes', () {
-        final painter1 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final painter2 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.backward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        expect(painter1.shouldRepaint(painter2), isTrue);
-      });
-
-      test('returns true when edge changes', () {
-        final painter1 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final painter2 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.bottom,
-          style: const PageTurnStyle(),
-        );
-
-        expect(painter1.shouldRepaint(painter2), isTrue);
-      });
-
-      test('returns true when style changes', () {
-        final painter1 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(shadowOpacity: 0.5),
-        );
-
-        final painter2 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(shadowOpacity: 0.9),
-        );
-
-        expect(painter1.shouldRepaint(painter2), isTrue);
-      });
-
-      test('returns true when completionAngle changes', () {
-        final painter1 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final painter2 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-          completionAngle: 225,
-        );
-
-        expect(painter1.shouldRepaint(painter2), isTrue);
-      });
-
-      test('returns true when fingerStart changes', () {
-        final painter1 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final painter2 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-          fingerStart: 0.4,
-        );
-
-        expect(painter1.shouldRepaint(painter2), isTrue);
-      });
-
-      test('returns true when backImage changes', () {
-        final painter1 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final painter2 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-          backImage: testImage,
-        );
-
-        expect(painter1.shouldRepaint(painter2), isTrue);
-      });
-
-      test('returns false when all properties are the same', () {
-        final painter1 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final painter2 = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        expect(painter1.shouldRepaint(painter2), isFalse);
-      });
-    });
-
-    group('paint', () {
-      test('handles zero size gracefully', () {
-        final painter = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        // Should not throw
-        expect(() => painter.paint(canvas, Size.zero), returnsNormally);
-      });
-
-      test('handles negative size gracefully', () {
-        final painter = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        // Should not throw
-        expect(
-          () => painter.paint(canvas, const Size(-100, -100)),
-          returnsNormally,
-        );
-      });
-
-      test('handles progress at 0.0', () {
-        final painter = PageTurnPainter(
-          image: testImage,
-          progress: 0.0,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(
-          () => painter.paint(canvas, const Size(200, 300)),
-          returnsNormally,
-        );
-      });
-
-      test('handles progress at 1.0', () {
-        final painter = PageTurnPainter(
-          image: testImage,
-          progress: 1.0,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(
-          () => painter.paint(canvas, const Size(200, 300)),
-          returnsNormally,
-        );
-      });
-
-      test('handles progress values outside 0-1 range (clamped)', () {
-        final painter1 = PageTurnPainter(
-          image: testImage,
-          progress: -0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final painter2 = PageTurnPainter(
-          image: testImage,
-          progress: 1.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(
-          () => painter1.paint(canvas, const Size(200, 300)),
-          returnsNormally,
-        );
-
-        expect(
-          () => painter2.paint(canvas, const Size(200, 300)),
-          returnsNormally,
-        );
-      });
-
-      test('paints with forward direction', () {
-        final painter = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(
-          () => painter.paint(canvas, const Size(200, 300)),
-          returnsNormally,
-        );
-      });
-
-      test('paints with backward direction', () {
-        final painter = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.backward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(),
-        );
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(
-          () => painter.paint(canvas, const Size(200, 300)),
-          returnsNormally,
-        );
-      });
-
-      test('respects custom style', () {
-        final painter = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(
-            shadowOpacity: 0.3,
-            segments: 50,
-            curlIntensity: 2.0,
-          ),
-        );
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(
-          () => painter.paint(canvas, const Size(200, 300)),
-          returnsNormally,
-        );
-      });
-
-      test('handles very small segment count', () {
-        final painter = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(segments: 1),
-        );
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(
-          () => painter.paint(canvas, const Size(200, 300)),
-          returnsNormally,
-        );
-      });
-
-      test('handles large segment count', () {
-        final painter = PageTurnPainter(
-          image: testImage,
-          progress: 0.5,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: const PageTurnStyle(segments: 500),
-        );
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(
-          () => painter.paint(canvas, const Size(200, 300)),
-          returnsNormally,
-        );
-      });
-    });
-
-    group('hidden paper', () {
-      const page = Size(300, 200);
-
-      /// The strips a forward turn at [progress] draws over a left hinge, with
-      /// [curlIntensity] and [completionAngle], in 150 strips and without
-      /// shadows, in the order it draws them (a [_StripCanvas]).
-      List<({Rect rect, bool front})> drawn(
-        double progress, {
-        double curlIntensity = 1,
+    test('repaints when any one of its inputs changes, and not when none '
+        'does', () async {
+      final other = await plainImage(Colors.red);
+      addTearDown(other.dispose);
+      PageTurnPainter painter({
+        ui.Image? image,
+        double progress = 0.5,
+        PageTurnDirection direction = PageTurnDirection.forward,
+        PageTurnEdge edge = PageTurnEdge.top,
+        PageTurnStyle style = const PageTurnStyle(),
+        ui.Image? backImage,
         double completionAngle = PageTurnInputs.standardCompletionAngle,
-      }) {
-        final canvas = _StripCanvas();
+        double fingerStart = PageTurnInputs.standardFingerStart,
+        double fingerAcross = PageTurnInputs.standardFingerAcross,
+        double leanAngle = PageTurnInputs.standardLeanAngle,
+      }) => PageTurnPainter(
+        image: image ?? testImage,
+        progress: progress,
+        direction: direction,
+        edge: edge,
+        style: style,
+        backImage: backImage,
+        completionAngle: completionAngle,
+        fingerStart: fingerStart,
+        fingerAcross: fingerAcross,
+        leanAngle: leanAngle,
+      );
+
+      final old = painter();
+      expect(painter().shouldRepaint(old), isFalse);
+      expect(
+        painter(style: PageTurnStyle.defaults.copyWith()).shouldRepaint(old),
+        isFalse,
+      );
+      for (final (input, changed) in [
+        ('image', painter(image: other)),
+        ('progress', painter(progress: 0.6)),
+        ('direction', painter(direction: PageTurnDirection.backward)),
+        ('edge', painter(edge: PageTurnEdge.bottom)),
+        ('style', painter(style: const PageTurnStyle(shadowOpacity: 0.5))),
+        ('backImage', painter(backImage: testImage)),
+        ('completionAngle', painter(completionAngle: 225)),
+        ('fingerStart', painter(fingerStart: 0.4)),
+        ('fingerAcross', painter(fingerAcross: 0.2)),
+        ('leanAngle', painter(leanAngle: 30)),
+      ]) {
+        expect(changed.shouldRepaint(old), isTrue, reason: input);
+      }
+    });
+
+    test('frees the vertices and the shaders it draws with once it has '
+        'drawn', () {
+      final canvas = TestRecordingCanvas();
+      PageTurnPainter(
+        image: testImage,
+        backImage: testImage,
+        progress: 0.4,
+        direction: PageTurnDirection.forward,
+        edge: PageTurnEdge.left,
+        style: const PageTurnStyle(),
+        leanAngle: 30,
+      ).paint(canvas, const Size(200, 300));
+
+      final drawn = [
+        for (final call in canvas.invocations)
+          if (call.invocation.memberName == #drawVertices)
+            call.invocation.positionalArguments,
+      ];
+      expect(drawn, isNotEmpty);
+      for (final [vertices as ui.Vertices, _, paint as Paint] in drawn) {
+        expect(vertices.debugDisposed, isTrue);
+        expect(paint.shader!.debugDisposed, isTrue);
+      }
+    });
+
+    test('draws nothing on a canvas without area', () {
+      for (final size in const [
+        Size.zero,
+        Size(0, 300),
+        Size(200, 0),
+        Size(-100, -100),
+      ]) {
+        for (final edge in PageTurnEdge.values) {
+          expect(
+            (Canvas canvas) => PageTurnPainter(
+              image: testImage,
+              progress: 0.5,
+              direction: PageTurnDirection.forward,
+              edge: edge,
+              style: const PageTurnStyle(),
+            ).paint(canvas, size),
+            paintsNothing,
+            reason: '$size ${edge.name}',
+          );
+        }
+      }
+    });
+
+    test('draws a progress below 0 as 0, and one above 1 or not a number as '
+        '1', () async {
+      // A leaned turn that lands beside the stack, so the page is in sight
+      // at both ends.
+      const page = Size(200, 300);
+      Future<Drawn> drawn(double progress) => Drawn.of(
         PageTurnPainter(
           image: testImage,
           progress: progress,
           direction: PageTurnDirection.forward,
           edge: PageTurnEdge.left,
-          style: PageTurnStyle(
-            shadowOpacity: 0,
-            segments: 150,
-            curlIntensity: curlIntensity,
-          ),
-          completionAngle: completionAngle,
-        ).paint(canvas, page);
-        expect(canvas.other, isEmpty);
-        return canvas.strips;
+          style: const PageTurnStyle(),
+          completionAngle: 180,
+          leanAngle: 30,
+        ),
+        page,
+      );
+      for (final (outside, end) in const [
+        (-0.5, 0.0),
+        (-1e9, 0.0),
+        (1.5, 1.0),
+        (double.infinity, 1.0),
+        (double.nan, 1.0),
+      ]) {
+        expect(
+          (await drawn(outside)).drawsAs(await drawn(end)),
+          isTrue,
+          reason: '$outside',
+        );
       }
+    });
 
-      /// How much of the page's length, in logical pixels, the [strips] are
-      /// drawn over, counting where they overlap once.
-      double drawnLength(List<({Rect rect, bool front})> strips) {
-        final spans = [for (final s in strips) (s.rect.left, s.rect.right)]
-          ..sort((a, b) => a.$1.compareTo(b.$1));
-        var length = 0.0, reached = double.negativeInfinity;
-        for (final (start, end) in spans) {
-          length += math.max(0.0, end - math.max(start, reached));
-          reached = math.max(reached, end);
-        }
-        return length;
+    test('cuts the page into no more strips than it has logical pixels of '
+        'length', () async {
+      // Hinged at the top, the page is 300 logical pixels long.
+      const page = Size(200, 300);
+      Future<Drawn> drawn(int segments) => Drawn.of(
+        PageTurnPainter(
+          image: testImage,
+          progress: 0.4,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.top,
+          style: PageTurnStyle(segments: segments),
+        ),
+        page,
+      );
+      final inPixels = await drawn(300);
+      expect((await drawn(500)).drawsAs(inPixels), isTrue);
+      expect((await drawn(299)).drawsAs(inPixels), isFalse);
+    });
+
+    group('hidden paper', () {
+      const page = Size(300, 200);
+      const reverse = Colors.white;
+
+      /// A forward turn at [progress] over a left hinge, with [curlIntensity]
+      /// and [completionAngle], in 150 strips and without shading.
+      PageTurnPainter painter(
+        double progress, {
+        double curlIntensity = 1,
+        double completionAngle = PageTurnInputs.standardCompletionAngle,
+      }) => PageTurnPainter(
+        image: testImage,
+        progress: progress,
+        direction: PageTurnDirection.forward,
+        edge: PageTurnEdge.left,
+        style: PageTurnStyle(
+          shadowOpacity: 0,
+          segments: 150,
+          curlIntensity: curlIntensity,
+        ),
+        completionAngle: completionAngle,
+      );
+
+      /// Across the middle of the page, from the hinge's far side to the free
+      /// edge: each logical pixel's colour where it is drawn, or null.
+      Future<List<Color?>> middleRow(PageTurnPainter painter) async {
+        final drawn = await Drawn.of(painter, page);
+        return [
+          for (var x = -page.width; x < page.width; x++)
+            drawn.at(x + 0.5, page.height / 2),
+        ];
       }
 
       test('at the start of the turn, the page lies flat over itself, '
-          'showing its front', () {
-        final strips = drawn(0)
-          ..sort((a, b) => a.rect.left.compareTo(b.rect.left));
-        expect(strips, hasLength(150));
-        for (var k = 0; k < 150; k++) {
-          expect(strips[k].front, isTrue, reason: 'strip $k');
-          expect(strips[k].rect.left, closeTo(2.0 * k, 1e-9), reason: '$k');
-          expect(strips[k].rect.width, closeTo(2, 1e-9), reason: 'strip $k');
+          'showing its front', () async {
+        final drawn = await Drawn.of(painter(0), page);
+        for (var x = -page.width; x < 2 * page.width; x += 5) {
+          for (var y = -page.height; y < 2 * page.height; y += 5) {
+            final onPage =
+                x >= 0 && x < page.width && y >= 0 && y < page.height;
+            expect(
+              drawn.at(x + 0.5, y + 0.5),
+              onPage ? isSameColorAs(Colors.blue) : isNull,
+              reason: '($x, $y)',
+            );
+          }
         }
       });
 
       test('at the end of the turn nothing is drawn, at any curl '
           'intensity', () {
-        // The page lies on the back of the stack, where the original page lay;
-        // its computed height there is just below the original page's level,
-        // so none of it is seen.
+        // The turn ends where the last of the page goes out of sight behind
+        // the stack, so none of it is drawn.
         for (final curlIntensity in const [0.25, 1.0, 4.0]) {
-          expect(
-            drawn(1, curlIntensity: curlIntensity),
-            isEmpty,
-            reason: 'curl $curlIntensity',
-          );
+          final canvas = TestRecordingCanvas();
+          painter(1, curlIntensity: curlIntensity).paint(canvas, page);
+          expect(canvas.invocations, isEmpty, reason: 'curl $curlIntensity');
         }
       });
 
       test('at the end of a 180° turn the page lies flat beside the stack, '
-          'showing its reverse, at any curl intensity', () {
+          'showing its reverse, at any curl intensity', () async {
         for (final curlIntensity in const [0.25, 1.0, 4.0]) {
-          final strips = drawn(
-            1,
-            curlIntensity: curlIntensity,
-            completionAngle: 180,
-          )..sort((a, b) => a.rect.left.compareTo(b.rect.left));
-          expect(strips, hasLength(150));
-          for (var k = 0; k < 150; k++) {
-            final reason = 'curl $curlIntensity strip $k';
-            expect(strips[k].front, isFalse, reason: reason);
-            expect(
-              strips[k].rect.left,
-              closeTo(-300 + 2.0 * k, 1e-6),
-              reason: reason,
-            );
-            expect(strips[k].rect.width, closeTo(2, 1e-6), reason: reason);
+          final drawn = await Drawn.of(
+            painter(1, curlIntensity: curlIntensity, completionAngle: 180),
+            page,
+          );
+          for (var x = -page.width; x < page.width; x += 5) {
+            for (var y = 0.0; y < page.height; y += 5) {
+              expect(
+                drawn.at(x + 0.5, y + 0.5),
+                x < 0 ? reverse : null,
+                reason: 'curl $curlIntensity ($x, $y)',
+              );
+            }
           }
         }
       });
 
+      test('on a straight turn the page is drawn where the side view\'s strips '
+          'are seen: across its middle, from the nearest strip end to the '
+          'furthest', () async {
+        for (final progress in const [0.1, 0.25, 0.4]) {
+          final row = await middleRow(painter(progress));
+          final drawn = [
+            for (var x = 0; x < row.length; x++)
+              if (row[x] != null) x - page.width,
+          ];
+          final seen = [
+            for (var k = 0; k <= 150; k++)
+              PageTurnPainter.paperAlong(
+                    progress: progress,
+                    paperPosition: k / 150,
+                    pageLength: page.width,
+                    style: const PageTurnStyle(shadowOpacity: 0, segments: 150),
+                    completionAngle: PageTurnInputs.standardCompletionAngle,
+                    fingerStart: PageTurnInputs.standardFingerStart,
+                  ) *
+                  page.width,
+          ];
+          expect(
+            drawn.first,
+            closeTo(seen.reduce(math.min), 1),
+            reason: '$progress',
+          );
+          expect(
+            drawn.last + 1,
+            closeTo(seen.reduce(math.max), 1),
+            reason: '$progress',
+          );
+        }
+      });
+
+      test('a straight turn whose free edge would go into the book draws it '
+          'on the stack\'s top', () async {
+        // In two strips with a slight curl, held 0.15 in from the free edge,
+        // a tenth of the way through the turn the side view carries the free
+        // edge below the stack's top.
+        const style = PageTurnStyle(
+          shadowOpacity: 0,
+          segments: 2,
+          curlIntensity: 0.25,
+        );
+        const fingerStart = 0.15, progress = 0.1;
+        final (:y, :z, :directions) = PageTurnPainter.stripEnds(
+          t: progress,
+          curlIntensity: 0.25,
+          completionAngle: 180,
+          fingerStart: fingerStart,
+          strips: 2,
+        );
+        expect(z[2], lessThan(-0.05));
+        final (_, freeEdge, onTop) = LeanSlices(
+          leanAngle: 0,
+          fingerAcross: 0.5,
+          fingerStart: fingerStart,
+          directions: directions,
+          width: page.height / page.width,
+        ).turnedUpOnLine(2, (0, y[2], z[2]))!;
+        expect(onTop, 0);
+        final row = await middleRow(
+          PageTurnPainter(
+            image: testImage,
+            progress: progress,
+            direction: PageTurnDirection.forward,
+            edge: PageTurnEdge.left,
+            style: style,
+            completionAngle: 180,
+            fingerStart: fingerStart,
+          ),
+        );
+        final drawn = [
+          for (var x = 0; x < row.length; x++)
+            if (row[x] != null) x - page.width,
+        ];
+        // On the stack's top the camera sees the paper where it lies.
+        expect(drawn.last + 1, closeTo(freeEdge * page.width, 1));
+      });
+
       test('what is drawn of the page changes smoothly through the turn, at '
-          'any curl intensity', () {
+          'any curl intensity', () async {
         // From one step of progress to the next (0.002), how much of the
-        // page's length is drawn changes by less than 6 of its 300 logical
-        // pixels, and at most 6 strips are shown or hidden: no more paper than
-        // that is hidden or shown all at once.
+        // page's length is drawn across its middle changes by less than 6 of
+        // its 300 logical pixels: no more paper than that is hidden or shown
+        // all at once.
         for (final curlIntensity in const [0.25, 1.0, 4.0]) {
-          var previous = drawn(0, curlIntensity: curlIntensity);
+          int drawnLength(List<Color?> row) =>
+              row.where((colour) => colour != null).length;
+          var previous = drawnLength(
+            await middleRow(painter(0, curlIntensity: curlIntensity)),
+          );
           for (var i = 1; i <= 500; i++) {
             final progress = i / 500;
-            final current = drawn(progress, curlIntensity: curlIntensity);
-            final reason = 'curl $curlIntensity progress $progress';
-            expect(
-              (drawnLength(current) - drawnLength(previous)).abs(),
-              lessThan(6),
-              reason: reason,
+            final current = drawnLength(
+              await middleRow(painter(progress, curlIntensity: curlIntensity)),
             );
             expect(
-              (current.length - previous.length).abs(),
-              lessThanOrEqualTo(6),
-              reason: reason,
+              (current - previous).abs(),
+              lessThan(6),
+              reason: 'curl $curlIntensity progress $progress',
             );
             previous = current;
           }
@@ -515,45 +358,246 @@ void main() {
       });
 
       test('as the page comes down the back of the stack, only its rounded '
-          'top over the hinge is seen, showing its reverse', () {
+          'top over the hinge is seen, showing its reverse', () async {
         // The page has rolled over the hinge: its top, beyond the hinge, shows
         // the page's plain reverse, and the rest hangs down the back of the
-        // stack under the original page, where none of it is drawn. Wherever
-        // the page is drawn, the strip drawn last there shows the reverse.
+        // stack under the original page, where none of it is drawn.
         for (final progress in const [0.65, 0.75, 0.8]) {
-          final strips = drawn(progress);
-          expect(strips, isNotEmpty, reason: 'progress $progress');
-          for (final strip in strips) {
-            expect(
-              strip.rect.right,
-              lessThanOrEqualTo(1e-9),
-              reason: 'progress $progress',
-            );
-          }
-          for (var x = -300.0; x < 0; x += 0.25) {
-            final top = strips.lastWhere(
-              (s) => s.rect.left <= x && x <= s.rect.right,
-              orElse: () => (rect: Rect.zero, front: false),
-            );
-            expect(top.front, isFalse, reason: 'progress $progress x $x');
+          final row = await middleRow(painter(progress));
+          expect(row.whereType<Color>(), isNotEmpty, reason: '$progress');
+          for (var x = 0; x < row.length; x++) {
+            if (row[x] == null) continue;
+            final reason = 'progress $progress at ${x - page.width}';
+            expect(x, lessThan(page.width), reason: reason);
+            expect(row[x], reverse, reason: reason);
           }
         }
       });
     });
 
+    test('a page pulled along the hinge and held at its end paints without '
+        'failing, in any number of strips', () {
+      // Held at the hinge's end and pulled straight along it, the held spot's
+      // line runs along the page's side: the paper past it has no width.
+      for (final (leanAngle, fingerAcross) in const [
+        (90.0, 0.0),
+        (-90.0, 1.0),
+      ]) {
+        for (final (edge, size) in const [
+          (PageTurnEdge.right, Size(317, 377)),
+          (PageTurnEdge.top, Size(400, 800)),
+          (PageTurnEdge.top, Size(390, 844)),
+        ]) {
+          for (final segments in [1, 2, 4, 10, 100]) {
+            for (final fingerStart in [0.3, 0.5, 0.8]) {
+              for (final progress in [0.02, 0.3, 0.6]) {
+                final recorder = ui.PictureRecorder();
+                expect(
+                  () => PageTurnPainter(
+                    image: testImage,
+                    progress: progress,
+                    direction: PageTurnDirection.forward,
+                    edge: edge,
+                    style: PageTurnStyle(segments: segments),
+                    fingerStart: fingerStart,
+                    fingerAcross: fingerAcross,
+                    leanAngle: leanAngle,
+                  ).paint(Canvas(recorder), size),
+                  returnsNormally,
+                  reason:
+                      'lean $leanAngle, $size, $segments segments, start '
+                      '$fingerStart at $progress',
+                );
+                recorder.endRecording().dispose();
+              }
+            }
+          }
+        }
+      }
+    });
+
+    test('paints a page with more vertices than one draw takes', () {
+      // A page 40 page lengths along the hinge, leaned, in 200 strips: a
+      // side's run of slices has more vertices than one draw's 16-bit
+      // indices reach, so it is drawn in several draws, each index checked to
+      // fit.
+      final recorder = ui.PictureRecorder();
+      expect(
+        () => PageTurnPainter(
+          image: testImage,
+          backImage: testImage,
+          progress: 0.2,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.left,
+          style: const PageTurnStyle(segments: 200),
+          completionAngle: 360,
+          fingerStart: 0.3,
+          fingerAcross: 0.8,
+          leanAngle: 30,
+        ).paint(Canvas(recorder), const Size(200, 8000)),
+        returnsNormally,
+      );
+      recorder.endRecording().dispose();
+    });
+
+    test('a page leaned toward the hinge\'s start draws as the page leaned as '
+        'far toward its far end, held as far from it, mirrored', () async {
+      // The pull toward the far end, drawn from the mirrored image on a
+      // mirrored canvas, is the same to within rounding: a level of a
+      // channel, apart from a few pixels along the page's edges, which a
+      // renderer need not smooth alike mirrored (a browser's differ in at
+      // most 15 of these 316,800; a page drawn the wrong way round differs
+      // in thousands). The image has a red corner, so it reads only one way.
+      const page = Size(160, 220);
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+        ..drawColor(Colors.blue, BlendMode.src)
+        ..drawRect(
+          const Rect.fromLTWH(0, 0, 30, 60),
+          Paint()..color = Colors.red,
+        );
+      final image = await recordedImage(recorder, 100, 100);
+      addTearDown(image.dispose);
+      for (final edge in PageTurnEdge.values) {
+        final mirroredImage = await _mirrored(image, edge);
+        for (final (leanAngle, fingerAcross, progress) in const [
+          (40.0, 0.3, 0.3),
+          (75.0, 0.8, 0.5),
+          (90.0, 1.0, 0.4),
+        ]) {
+          PageTurnPainter painter(ui.Image image, double lean, double across) =>
+              PageTurnPainter(
+                image: image,
+                backImage: image,
+                progress: progress,
+                direction: PageTurnDirection.forward,
+                edge: edge,
+                style: const PageTurnStyle(),
+                completionAngle: 300,
+                fingerStart: 0.3,
+                fingerAcross: across,
+                leanAngle: lean,
+              );
+          final start = await Drawn.of(
+            painter(image, -leanAngle, fingerAcross),
+            page,
+          );
+          final far = await Drawn.of(
+            painter(mirroredImage, leanAngle, 1 - fingerAcross),
+            page,
+            mirroredOver: edge,
+          );
+          expect(
+            start.pixelsUnlike(far, within: 1),
+            lessThanOrEqualTo(32),
+            reason: '${edge.name}, lean $leanAngle',
+          );
+        }
+        mirroredImage.dispose();
+      }
+    });
+
+    test('a page leaned less than the least lean angle either way, at the '
+        'smallest angles too, paints as the straight page', () async {
+      const page = Size(317, 377);
+      for (final segments in [1, 2, 3, 5, 100]) {
+        for (final progress in [0.2, 0.5, 0.9]) {
+          Future<Drawn> drawn(double leanAngle) => Drawn.of(
+            PageTurnPainter(
+              image: testImage,
+              progress: progress,
+              direction: PageTurnDirection.forward,
+              edge: PageTurnEdge.left,
+              style: PageTurnStyle(segments: segments),
+              completionAngle: 300,
+              fingerStart: 0.3,
+              fingerAcross: 0.2,
+              leanAngle: leanAngle,
+            ),
+            page,
+          );
+          final straight = await drawn(0);
+          for (final leanAngle in [
+            double.minPositive,
+            -double.minPositive,
+            1e-300,
+            1e-15,
+            -1e-4 / 2,
+          ]) {
+            expect(
+              (await drawn(leanAngle)).drawsAs(straight),
+              isTrue,
+              reason: 'lean $leanAngle, $segments segments at $progress',
+            );
+          }
+        }
+      }
+    });
+
+    test('shades the back without a back image as it shades a back image '
+        'in the background colour, within a level', () async {
+      // Shading laid over the plain colour as each point is worked out, or
+      // over the image as each pixel is drawn, differs only in rounding.
+      const page = Size(300, 400);
+      final front = await plainImage(const Color(0xFF3366AA));
+      addTearDown(front.dispose);
+      for (final background in const [
+        Color(0xFFFFFFFF),
+        Color(0xFFF4F1EA),
+        Color(0xFF203040),
+      ]) {
+        final back = await plainImage(background);
+        addTearDown(back.dispose);
+        for (final (angle, leanAngle, progress, fingerAcross) in const [
+          (180.0, 0.0, 0.6, 0.5),
+          (180.0, 25.0, 0.7, 0.7),
+          (300.0, -40.0, 0.8, 0.3),
+        ]) {
+          PageTurnPainter painter(ui.Image? backImage) => PageTurnPainter(
+            image: front,
+            backImage: backImage,
+            progress: progress,
+            direction: PageTurnDirection.forward,
+            edge: PageTurnEdge.left,
+            style: PageTurnStyle(backgroundColor: background),
+            completionAngle: angle,
+            fingerStart: 0.3,
+            fingerAcross: fingerAcross,
+            leanAngle: leanAngle,
+          );
+          final withImage = await Drawn.of(painter(back), page);
+          final plain = await Drawn.of(painter(null), page);
+          expect(
+            plain.pixelsUnlike(withImage, within: 1),
+            0,
+            reason: '$background, turned $angle°, lean $leanAngle',
+          );
+        }
+      }
+    });
+
     group('back of the page', () {
       const page = Size(300, 200);
+      // The front and back images, neither square nor the same size, each in
+      // four colours, a quarter each from its top left: so where each is laid,
+      // and which way round, shows.
+      const frontQuarters = [
+        Colors.red,
+        Colors.green,
+        Colors.blue,
+        Colors.cyan,
+      ];
+      const backQuarters = [
+        Colors.orange,
+        Colors.purple,
+        Colors.yellow,
+        Colors.pink,
+      ];
       late ui.Image frontImage, backImage;
 
       setUpAll(() async {
-        // Neither square nor the same size, so each image's slices are its
-        // own, along the page and across it.
-        frontImage = await createTestImage(width: 80, height: 50);
-        backImage = await createTestImage(
-          width: 60,
-          height: 90,
-          color: Colors.red,
-        );
+        frontImage = await _quartered(80, 50, frontQuarters);
+        backImage = await _quartered(60, 90, backQuarters);
       });
 
       tearDownAll(() {
@@ -561,123 +605,90 @@ void main() {
         backImage.dispose();
       });
 
-      /// What the painter draws for a turn with [backImage] or without one,
-      /// in the order it draws it (a [_CallCanvas]).
-      List<Invocation> drawn({
+      /// A turn with [backImage] or without one, without shading.
+      PageTurnPainter painter({
         required PageTurnEdge edge,
         required double progress,
         PageTurnDirection direction = PageTurnDirection.forward,
         double completionAngle = PageTurnInputs.standardCompletionAngle,
-        double shadowOpacity = 0.9,
         ui.Image? backImage,
-      }) {
-        final canvas = _CallCanvas();
-        PageTurnPainter(
-          image: frontImage,
-          backImage: backImage,
-          progress: progress,
-          direction: direction,
-          edge: edge,
-          style: PageTurnStyle(shadowOpacity: shadowOpacity, segments: 150),
-          completionAngle: completionAngle,
-        ).paint(canvas, page);
-        return canvas.calls;
-      }
+      }) => PageTurnPainter(
+        image: frontImage,
+        backImage: backImage,
+        progress: progress,
+        direction: direction,
+        edge: edge,
+        style: const PageTurnStyle(shadowOpacity: 0, segments: 150),
+        completionAngle: completionAngle,
+      );
 
-      /// Expects the 150 strips [calls] draws to lay [image] flat over the
-      /// page's place from [start] along the canvas, the right way round:
-      /// along the page, the strips cover the page's length and their slices
-      /// the image's, with the image's start at the place's start, not
-      /// mirrored; across, each covers the page's width with the image's.
+      /// Expects [drawn] to show an image in four [quarters] laid flat over
+      /// the page-sized place from ([left], [top]), the right way round: each
+      /// quarter of the place shows that quarter of the image.
       void expectLaidFlat(
-        List<Invocation> calls,
-        ui.Image image, {
-        required PageTurnEdge edge,
-        required double start,
+        Drawn drawn,
+        List<Color> quarters, {
+        required double left,
+        required double top,
         required String reason,
       }) {
-        expect(calls, hasLength(150), reason: reason);
-        final vertical = edge.isVerticalAxis;
-        final pageLength = vertical ? page.height : page.width;
-        final pageWidth = vertical ? page.width : page.height;
-        final imageLength = (vertical ? image.height : image.width).toDouble();
-        final imageWidth = (vertical ? image.width : image.height).toDouble();
-        var covered = 0.0, first = double.infinity;
-        for (final call in calls) {
-          expect(call.memberName, #drawImageRect, reason: reason);
-          final [drawnImage, src as Rect, dst as Rect, _] =
-              call.positionalArguments;
-          expect(drawnImage, same(image), reason: reason);
-          final (srcAlong, srcAcross) = vertical
-              ? ((src.top, src.height), (src.left, src.width))
-              : ((src.left, src.width), (src.top, src.height));
-          final (dstAlong, dstAcross) = vertical
-              ? ((dst.top, dst.height), (dst.left, dst.width))
-              : ((dst.left, dst.width), (dst.top, dst.height));
+        for (final (k, x, y) in const [
+          (0, 0.25, 0.25),
+          (1, 0.75, 0.25),
+          (2, 0.25, 0.75),
+          (3, 0.75, 0.75),
+        ]) {
           expect(
-            srcAlong.$1 / imageLength,
-            closeTo((dstAlong.$1 - start) / pageLength, 1e-6),
-            reason: reason,
+            drawn.at(left + x * page.width, top + y * page.height),
+            isSameColorAs(quarters[k]),
+            reason: '$reason, quarter $k',
           );
-          expect(
-            srcAlong.$2 / imageLength,
-            closeTo(dstAlong.$2 / pageLength, 1e-6),
-            reason: reason,
-          );
-          expect(srcAcross, (0.0, imageWidth), reason: reason);
-          expect(dstAcross.$1, closeTo(0, 1e-6), reason: reason);
-          expect(dstAcross.$2, closeTo(pageWidth, 1e-6), reason: reason);
-          covered += dstAlong.$2;
-          first = math.min(first, dstAlong.$1);
         }
-        expect(first, closeTo(start, 1e-6), reason: reason);
-        expect(covered, closeTo(pageLength, 1e-6), reason: reason);
       }
 
-      test('each strip that shows the plain reverse without a back image '
-          'shows its slice of the back image with one, in the same place, '
-          'and everything else is drawn the same', () {
+      test('wherever the page shows its plain reverse without a back image, '
+          'it shows the back image with one, and everything else is drawn '
+          'the same', () async {
         for (final edge in PageTurnEdge.values) {
           for (final completionAngle in const [360.0, 180.0]) {
             for (final progress in const [0.3, 0.5, 0.75]) {
               final reason =
                   '${edge.name} angle $completionAngle progress $progress';
-              final plain = drawn(
-                edge: edge,
-                progress: progress,
-                completionAngle: completionAngle,
+              final plain = await Drawn.of(
+                painter(
+                  edge: edge,
+                  progress: progress,
+                  completionAngle: completionAngle,
+                ),
+                page,
               );
-              final backed = drawn(
-                edge: edge,
-                progress: progress,
-                completionAngle: completionAngle,
-                backImage: backImage,
+              final backed = await Drawn.of(
+                painter(
+                  edge: edge,
+                  progress: progress,
+                  completionAngle: completionAngle,
+                  backImage: backImage,
+                ),
+                page,
               );
-              expect(backed, hasLength(plain.length), reason: reason);
               var backs = 0;
-              for (var k = 0; k < plain.length; k++) {
-                final was = plain[k].positionalArguments;
-                final now = backed[k].positionalArguments;
-                // A rect filled without a gradient is a strip's plain reverse;
-                // with one, it is the shadow on a strip.
-                if (plain[k].memberName == #drawRect &&
-                    (was[1] as Paint).shader == null) {
-                  expect(backed[k].memberName, #drawImageRect, reason: reason);
-                  expect(now[0], same(backImage), reason: reason);
-                  expect(now[2], was[0], reason: reason);
-                  backs++;
-                  continue;
-                }
-                expect(
-                  backed[k].memberName,
-                  plain[k].memberName,
-                  reason: reason,
-                );
-                if (plain[k].memberName == #drawImageRect) {
-                  expect(now[0], same(frontImage), reason: reason);
-                  expect(now.sublist(1, 3), was.sublist(1, 3), reason: reason);
-                } else if (plain[k].memberName == #drawRect) {
-                  expect(now[0], was[0], reason: reason);
+              for (var x = -page.width; x < 2 * page.width; x += 3) {
+                for (var y = -page.height; y < 2 * page.height; y += 3) {
+                  final was = plain.at(x + 0.5, y + 0.5);
+                  final now = backed.at(x + 0.5, y + 0.5);
+                  if (was == Colors.white) {
+                    // The back image's colours, or between two of them where
+                    // its quarters meet.
+                    expect(
+                      now,
+                      isNot(Colors.white),
+                      reason: '$reason ($x, $y)',
+                    );
+                    expect(now, isNotNull, reason: '$reason ($x, $y)');
+                    backs++;
+                  } else {
+                    expect(now, was, reason: '$reason ($x, $y)');
+                  }
                 }
               }
               expect(backs, greaterThan(0), reason: reason);
@@ -686,378 +697,163 @@ void main() {
         }
       });
 
-      test('at the start of the turn, the front image lies over the stack '
-          'the right way round, on every edge and in either direction', () {
-        // A backward turn ends where a forward turn starts.
-        const starts = [
-          (PageTurnDirection.forward, 0.0),
-          (PageTurnDirection.backward, 1.0),
-        ];
-        for (final edge in PageTurnEdge.values) {
-          for (final (direction, progress) in starts) {
-            expectLaidFlat(
-              drawn(
-                edge: edge,
-                progress: progress,
-                direction: direction,
-                shadowOpacity: 0,
-                backImage: backImage,
-              ),
-              frontImage,
-              edge: edge,
-              start: 0,
-              reason: '${edge.name} ${direction.name}',
-            );
+      test(
+        'at the start of the turn, the front image lies over the stack '
+        'the right way round, on every edge and in either direction',
+        () async {
+          // A backward turn ends where a forward turn starts.
+          const starts = [
+            (PageTurnDirection.forward, 0.0),
+            (PageTurnDirection.backward, 1.0),
+          ];
+          for (final edge in PageTurnEdge.values) {
+            for (final (direction, progress) in starts) {
+              expectLaidFlat(
+                await Drawn.of(
+                  painter(
+                    edge: edge,
+                    progress: progress,
+                    direction: direction,
+                    backImage: backImage,
+                  ),
+                  page,
+                ),
+                frontQuarters,
+                left: 0,
+                top: 0,
+                reason: '${edge.name} ${direction.name}',
+              );
+            }
           }
-        }
-      });
+        },
+      );
 
-      test('at the end of a 180° turn, the back image lies beside the stack '
-          'the right way round, on every edge and in either direction', () {
-        // A backward turn starts where a forward turn ends.
-        const ends = [
-          (PageTurnDirection.forward, 1.0),
-          (PageTurnDirection.backward, 0.0),
-        ];
-        for (final edge in PageTurnEdge.values) {
-          final pageLength = edge.isVerticalAxis ? page.height : page.width;
-          for (final (direction, progress) in ends) {
-            expectLaidFlat(
-              drawn(
-                edge: edge,
-                progress: progress,
-                direction: direction,
-                completionAngle: 180,
-                shadowOpacity: 0,
-                backImage: backImage,
-              ),
-              backImage,
-              edge: edge,
-              start: edge.requiresCoordinateFlip ? pageLength : -pageLength,
-              reason: '${edge.name} ${direction.name}',
-            );
+      test(
+        'at the end of a 180° turn, the back image lies beside the stack '
+        'the right way round, on every edge and in either direction',
+        () async {
+          // A backward turn starts where a forward turn ends.
+          const ends = [
+            (PageTurnDirection.forward, 1.0),
+            (PageTurnDirection.backward, 0.0),
+          ];
+          for (final edge in PageTurnEdge.values) {
+            // Beside the stack, past the hinge.
+            final (left, top) = switch (edge) {
+              PageTurnEdge.left => (-page.width, 0.0),
+              PageTurnEdge.right => (page.width, 0.0),
+              PageTurnEdge.top => (0.0, -page.height),
+              PageTurnEdge.bottom => (0.0, page.height),
+            };
+            for (final (direction, progress) in ends) {
+              expectLaidFlat(
+                await Drawn.of(
+                  painter(
+                    edge: edge,
+                    progress: progress,
+                    direction: direction,
+                    completionAngle: 180,
+                    backImage: backImage,
+                  ),
+                  page,
+                ),
+                backQuarters,
+                left: left,
+                top: top,
+                reason: '${edge.name} ${direction.name}',
+              );
+            }
           }
-        }
-      });
-    });
-
-    group('edge support', () {
-      for (final edge in PageTurnEdge.values) {
-        group('${edge.name} edge', () {
-          test('paints at progress 0.0', () {
-            final painter = PageTurnPainter(
-              image: testImage,
-              progress: 0.0,
-              direction: PageTurnDirection.forward,
-              edge: edge,
-              style: const PageTurnStyle(),
-            );
-
-            final recorder = ui.PictureRecorder();
-            final canvas = Canvas(recorder);
-
-            expect(
-              () => painter.paint(canvas, const Size(200, 300)),
-              returnsNormally,
-            );
-          });
-
-          test('paints at progress 0.5', () {
-            final painter = PageTurnPainter(
-              image: testImage,
-              progress: 0.5,
-              direction: PageTurnDirection.forward,
-              edge: edge,
-              style: const PageTurnStyle(),
-            );
-
-            final recorder = ui.PictureRecorder();
-            final canvas = Canvas(recorder);
-
-            expect(
-              () => painter.paint(canvas, const Size(200, 300)),
-              returnsNormally,
-            );
-          });
-
-          test('paints at progress 1.0', () {
-            final painter = PageTurnPainter(
-              image: testImage,
-              progress: 1.0,
-              direction: PageTurnDirection.forward,
-              edge: edge,
-              style: const PageTurnStyle(),
-            );
-
-            final recorder = ui.PictureRecorder();
-            final canvas = Canvas(recorder);
-
-            expect(
-              () => painter.paint(canvas, const Size(200, 300)),
-              returnsNormally,
-            );
-          });
-
-          test('paints with forward direction', () {
-            final painter = PageTurnPainter(
-              image: testImage,
-              progress: 0.5,
-              direction: PageTurnDirection.forward,
-              edge: edge,
-              style: const PageTurnStyle(),
-            );
-
-            final recorder = ui.PictureRecorder();
-            final canvas = Canvas(recorder);
-
-            expect(
-              () => painter.paint(canvas, const Size(200, 300)),
-              returnsNormally,
-            );
-          });
-
-          test('paints with backward direction', () {
-            final painter = PageTurnPainter(
-              image: testImage,
-              progress: 0.5,
-              direction: PageTurnDirection.backward,
-              edge: edge,
-              style: const PageTurnStyle(),
-            );
-
-            final recorder = ui.PictureRecorder();
-            final canvas = Canvas(recorder);
-
-            expect(
-              () => painter.paint(canvas, const Size(200, 300)),
-              returnsNormally,
-            );
-          });
-
-          test('paints with custom style', () {
-            final painter = PageTurnPainter(
-              image: testImage,
-              progress: 0.5,
-              direction: PageTurnDirection.forward,
-              edge: edge,
-              style: const PageTurnStyle(
-                shadowOpacity: 0.5,
-                segments: 50,
-                curlIntensity: 1.5,
-              ),
-            );
-
-            final recorder = ui.PictureRecorder();
-            final canvas = Canvas(recorder);
-
-            expect(
-              () => painter.paint(canvas, const Size(200, 300)),
-              returnsNormally,
-            );
-          });
-
-          test('handles zero size', () {
-            final painter = PageTurnPainter(
-              image: testImage,
-              progress: 0.5,
-              direction: PageTurnDirection.forward,
-              edge: edge,
-              style: const PageTurnStyle(),
-            );
-
-            final recorder = ui.PictureRecorder();
-            final canvas = Canvas(recorder);
-
-            expect(() => painter.paint(canvas, Size.zero), returnsNormally);
-          });
-
-          test('handles wide aspect ratio', () {
-            final painter = PageTurnPainter(
-              image: testImage,
-              progress: 0.5,
-              direction: PageTurnDirection.forward,
-              edge: edge,
-              style: const PageTurnStyle(),
-            );
-
-            final recorder = ui.PictureRecorder();
-            final canvas = Canvas(recorder);
-
-            expect(
-              () => painter.paint(canvas, const Size(500, 100)),
-              returnsNormally,
-            );
-          });
-
-          test('handles tall aspect ratio', () {
-            final painter = PageTurnPainter(
-              image: testImage,
-              progress: 0.5,
-              direction: PageTurnDirection.forward,
-              edge: edge,
-              style: const PageTurnStyle(),
-            );
-
-            final recorder = ui.PictureRecorder();
-            final canvas = Canvas(recorder);
-
-            expect(
-              () => painter.paint(canvas, const Size(100, 500)),
-              returnsNormally,
-            );
-          });
-        });
-      }
-
-      test('all eight combinations work', () {
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-        const size = Size(200, 300);
-
-        for (final edge in PageTurnEdge.values) {
-          for (final direction in PageTurnDirection.values) {
-            final painter = PageTurnPainter(
-              image: testImage,
-              progress: 0.5,
-              direction: direction,
-              edge: edge,
-              style: const PageTurnStyle(),
-            );
-
-            expect(
-              () => painter.paint(canvas, size),
-              returnsNormally,
-              reason: 'Failed for edge: $edge, direction: $direction',
-            );
-          }
-        }
-      });
+        },
+      );
     });
   });
 
   group('StaticImagePainter', () {
-    late ui.Image testImage;
+    const quarters = [Colors.red, Colors.green, Colors.blue, Colors.cyan];
+    late ui.Image image;
 
     setUpAll(() async {
-      testImage = await createTestImage();
+      image = await _quartered(40, 30, quarters);
     });
 
     tearDownAll(() {
-      testImage.dispose();
+      image.dispose();
     });
 
-    test('creates instance with image', () {
-      final painter = StaticImagePainter(image: testImage);
-      expect(painter.image, equals(testImage));
+    test('repaints for another image, and not for the same one', () async {
+      final other = await plainImage(Colors.red);
+      addTearDown(other.dispose);
+      final painter = StaticImagePainter(image: image);
+
+      expect(StaticImagePainter(image: image).shouldRepaint(painter), isFalse);
+      expect(StaticImagePainter(image: other).shouldRepaint(painter), isTrue);
     });
 
-    group('shouldRepaint', () {
-      test('returns false for same image', () {
-        final painter1 = StaticImagePainter(image: testImage);
-        final painter2 = StaticImagePainter(image: testImage);
-
-        expect(painter1.shouldRepaint(painter2), isFalse);
-      });
-
-      test('returns true for different image', () async {
-        final otherImage = await createTestImage(color: Colors.red);
-        final painter1 = StaticImagePainter(image: testImage);
-        final painter2 = StaticImagePainter(image: otherImage);
-
-        expect(painter1.shouldRepaint(painter2), isTrue);
-
-        otherImage.dispose();
-      });
+    test('paints nothing on a canvas without area', () {
+      for (final size in const [Size.zero, Size(0, 300), Size(-100, -100)]) {
+        expect(
+          (Canvas canvas) =>
+              StaticImagePainter(image: image).paint(canvas, size),
+          paintsNothing,
+          reason: '$size',
+        );
+      }
     });
 
-    group('paint', () {
-      test('handles zero size gracefully', () {
-        final painter = StaticImagePainter(image: testImage);
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(() => painter.paint(canvas, Size.zero), returnsNormally);
-      });
-
-      test('handles negative size gracefully', () {
-        final painter = StaticImagePainter(image: testImage);
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(
-          () => painter.paint(canvas, const Size(-100, -100)),
-          returnsNormally,
-        );
-      });
-
-      test('paints successfully with valid size', () {
-        final painter = StaticImagePainter(image: testImage);
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        expect(
-          () => painter.paint(canvas, const Size(200, 300)),
-          returnsNormally,
-        );
-      });
-
-      test('paints with different aspect ratios', () {
-        final painter = StaticImagePainter(image: testImage);
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-
-        // Wide
-        expect(
-          () => painter.paint(canvas, const Size(500, 100)),
-          returnsNormally,
-        );
-
-        // Tall
-        expect(
-          () => painter.paint(canvas, const Size(100, 500)),
-          returnsNormally,
-        );
-
-        // Square
-        expect(
-          () => painter.paint(canvas, const Size(200, 200)),
-          returnsNormally,
-        );
-      });
+    test('stretches the image over the whole canvas, at any aspect '
+        'ratio', () async {
+      for (final size in const [
+        Size(200, 300),
+        Size(500, 100),
+        Size(100, 500),
+      ]) {
+        final drawn = await Drawn.of(StaticImagePainter(image: image), size);
+        for (final (k, x, y) in const [
+          (0, 0.25, 0.25),
+          (1, 0.75, 0.25),
+          (2, 0.25, 0.75),
+          (3, 0.75, 0.75),
+        ]) {
+          expect(
+            drawn.at(x * size.width, y * size.height),
+            isSameColorAs(quarters[k]),
+            reason: '$size, quarter $k',
+          );
+        }
+        for (final (x, y) in [
+          (-1.0, size.height / 2),
+          (size.width + 1, size.height / 2),
+          (size.width / 2, -1.0),
+          (size.width / 2, size.height + 1),
+        ]) {
+          expect(drawn.at(x, y), isNull, reason: '$size, ($x, $y)');
+        }
+      }
     });
   });
 }
 
-/// A canvas that notes everything drawn on it, in order.
-class _CallCanvas implements Canvas {
-  final calls = <Invocation>[];
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) {
-    calls.add(invocation);
-    return null;
+/// An image [width] by [height] pixels in four colours, a quarter each:
+/// [quarters] from its top left, then top right, bottom left and bottom right.
+Future<ui.Image> _quartered(int width, int height, List<Color> quarters) {
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder);
+  final w = width / 2, h = height / 2;
+  for (final (k, colour) in quarters.indexed) {
+    canvas.drawRect(
+      Rect.fromLTWH(k.isEven ? 0 : w, k < 2 ? 0 : h, w, h),
+      Paint()..color = colour,
+    );
   }
+  return recordedImage(recorder, width, height);
 }
 
-/// A canvas that notes what the painter draws: each strip, in the order it is
-/// drawn, with where it is drawn and whether it shows the page's front (a
-/// slice of the image) or its plain reverse (a filled rect); anything else it
-/// draws, by name.
-class _StripCanvas implements Canvas {
-  final strips = <({Rect rect, bool front})>[];
-  final other = <Symbol>[];
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) {
-    final arguments = invocation.positionalArguments;
-    switch (invocation.memberName) {
-      case #drawImageRect:
-        strips.add((rect: arguments[2] as Rect, front: true));
-      case #drawRect:
-        strips.add((rect: arguments[0] as Rect, front: false));
-      default:
-        other.add(invocation.memberName);
-    }
-    return null;
-  }
+/// [image] mirrored across a page hinged at [edge] ([mirror]).
+Future<ui.Image> _mirrored(ui.Image image, PageTurnEdge edge) {
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder);
+  mirror(canvas, image.width.toDouble(), image.height.toDouble(), edge);
+  canvas.drawImage(image, Offset.zero, Paint());
+  return recordedImage(recorder, image.width, image.height);
 }

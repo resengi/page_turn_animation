@@ -1,69 +1,78 @@
+/// The page turn's painter ([PageTurnPainter]) and what it draws with: the
+/// mesh of a frame's slices, the triangles and polygons it draws and cuts,
+/// the book under the page, and the camera and the lamp.
+///
+/// The engine names its numbers with letters, as its maths does:
+/// - a, s: a point of the flat page, across it and along it from the hinge,
+///   in page lengths;
+/// - x, y, z: where a point lies, across the page, along the stack from the
+///   hinge and up, in page lengths;
+/// - p, q, r: the points of a triangle or of an edge;
+/// - t: the turn's progress through the side view;
+/// - d: how dark a point is shaded;
+/// - k, n: an index and a count.
+library;
+
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import 'finger_modifier.dart';
 import 'page_turn_constants.dart';
+import 'page_turn_depth_order.dart';
 import 'page_turn_direction.dart';
 import 'page_turn_edge.dart';
 import 'page_turn_hinge.dart';
 import 'page_turn_inputs.dart';
-import 'page_turn_shadow.dart';
+import 'page_turn_lean.dart';
 import 'page_turn_style.dart';
+
+part 'painter/slice_mesh.dart';
+part 'painter/triangles.dart';
+part 'painter/book.dart';
+part 'painter/camera.dart';
 
 /// Custom painter that renders the page turn animation.
 ///
-/// The page is drawn as strips across it ([stripEnds]):
-/// 1. The hinge edge sets which way the page's length runs on screen, and a
-///    backward turn is the forward turn run from its end back to its start.
-///    Where the page goes out of sight behind the stack before the end of the
-///    turn, the progress runs over the turn only up to there ([_outOfSight]).
-/// 2. Each strip is seen in perspective from a camera over the page's centre:
-///    a strip at height z is drawn D / (D − z) times its size, with D
-///    [PageTurnConstants.cameraDistance].
-/// 3. Strips are painted from the lowest to the highest, so paper behind other
-///    paper is painted over by it. Paper behind the original page, where the
-///    next page lies, is not painted: a strip that has turned more than half a
-///    turn and that the original page hides from the camera at either end is
-///    left out. Where the paper comes back on itself the strip shows the
-///    page's back: its slice of [backImage], read the other way along the
-///    page so the image is the right way round once the page has turned
-///    180°, or without one the plain reverse ([PageTurnStyle.backgroundColor]).
-///    Nothing is clipped.
-/// 4. The shadows come from a lamp along the hinge,
-///    [PageTurnStyle.lampDistanceFromPage] page lengths above it
-///    ([PageTurnLamp]). The page's shadow falls on the stack's top over the
-///    page's place, on the surface the page lands on beyond the hinge where it
-///    is seen beside the stack, and on the page itself, as dark as the share
-///    of the lamp the page hides; on the page it takes away only the light the
-///    paper would have had. The paper is also shaded by how much less it faces
-///    the lamp than flat paper. On the page both are worked out at each strip
-///    end, where the paper faces between the directions of the two strips
-///    meeting there, and blended across the strip, so they run smoothly over
-///    curved paper. Both are drawn in [PageTurnStyle.shadowColor], together
-///    never darker than [PageTurnStyle.shadowOpacity], and nothing is
-///    blurred. At an opacity of 0 they are not worked out at all.
+/// The page is drawn as slices across it, folded by the side view's strips
+/// ([stripEnds]) and leaned toward the pull ([LeanSlices]); at a lean angle
+/// of 0 the slices are the strips, along the hinge. Each frame:
+/// 1. The page is placed ([_Camera]): the hinge edge sets which way its
+///    length runs on screen, a backward turn is the forward turn run from its
+///    end back to its start, and a page leaned toward the hinge's start is
+///    the page leaned as far toward its far end, seen mirrored. Where the
+///    straight page goes out of sight before the end of the turn, the
+///    progress runs only up to there ([_outOfSight]) and a leaned page's
+///    lean eases out on the way ([_drawnLean]).
+/// 2. Each slice is laid in triangles through points on its outline, seen in
+///    perspective from a camera over the page's centre ([_SliceMesh]). Paper
+///    a turn would carry into the book is laid on the stack's top instead
+///    ([_SliceMesh._turnUp]).
+/// 3. The pieces are painted so that paper nearer the camera covers paper
+///    behind it ([_paintingOrder]), the paper the book hides left out
+///    ([_Book]), each triangle with its side's image ([backImage] on the
+///    back, or the plain [PageTurnStyle.backgroundColor]) and its shading
+///    over it together, so paper in front is never darkened by the shading
+///    of paper behind it. No paper is clipped on the canvas: triangles are
+///    cut along the cuts and the book's edges, still meeting their
+///    neighbours at shared corners.
+/// 4. The shadow and shading come from a lamp along the hinge
+///    ([PageTurnLamp]): the page's shadow on the surfaces under it
+///    ([_paintSurfaceShadow]), and its shading by how much less each point
+///    faces the lamp than flat paper ([LeanSlices.normalAt]), both in
+///    [PageTurnStyle.shadowColor] at a share of [PageTurnStyle.shadowOpacity].
+///    At an opacity of 0 neither is worked out.
 ///
 /// [PageTurnAnimation] paints with it and [PageTurnDragProgress] reads where
 /// it draws the paper; it is not exported from the package's library.
 class PageTurnPainter extends CustomPainter {
   /// Creates a page turn painter.
   ///
-  /// The following parameters are required:
-  /// - [image]: The captured UI image to animate
-  /// - [progress]: Animation progress from 0.0 to 1.0
-  /// - [direction]: Whether the page turns forward or backward
-  /// - [edge]: Which edge the page curls over
-  /// - [style]: Visual styling configuration
-  ///
-  /// [backImage] is optional: without it the page's back is the plain
-  /// [PageTurnStyle.backgroundColor].
-  ///
-  /// [completionAngle] and [fingerStart] default to the standard turn's and
-  /// must be in the ranges [PageTurnInputs] gives, or an [ArgumentError] is
-  /// thrown ([PageTurnInputs.validate]).
+  /// Throws an [ArgumentError] if [completionAngle], [fingerStart],
+  /// [fingerAcross] or [leanAngle] is outside the range [PageTurnInputs]
+  /// gives, or [style] breaks its rules ([PageTurnStyleRules.validate]).
   PageTurnPainter({
     required this.image,
     required this.progress,
@@ -73,11 +82,16 @@ class PageTurnPainter extends CustomPainter {
     this.backImage,
     this.completionAngle = PageTurnInputs.standardCompletionAngle,
     this.fingerStart = PageTurnInputs.standardFingerStart,
+    this.fingerAcross = PageTurnInputs.standardFingerAcross,
+    this.leanAngle = PageTurnInputs.standardLeanAngle,
   }) {
     PageTurnInputs.validate(
       completionAngle: completionAngle,
       fingerStart: fingerStart,
+      fingerAcross: fingerAcross,
+      leanAngle: leanAngle,
     );
+    style.validate();
   }
 
   /// The image to render with the page turn effect.
@@ -101,377 +115,798 @@ class PageTurnPainter extends CustomPainter {
   /// {@macro page_turn_animation.fingerStart}
   final double fingerStart;
 
+  /// {@macro page_turn_animation.fingerAcross}
+  final double fingerAcross;
+
+  /// {@macro page_turn_animation.leanAngle}
+  final double leanAngle;
+
   /// Visual styling configuration for the animation.
   final PageTurnStyle style;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.width <= 0 ||
-        size.height <= 0 ||
-        image.width <= 0 ||
-        image.height <= 0) {
-      return;
-    }
+    if (size.isEmpty) return;
+    final frame = _frameOf(size);
+    final shown = _piecesShown(frame);
+    final drawn = _paintingOrder(shown, frame.mesh, frame.directions);
+    final cutCorners = _cornersCutByBook(frame, shown);
 
-    // Setup: the page's length runs away from the hinge, from the far side of
-    // the canvas for the bottom and right edges; a backward turn is the
-    // forward turn run from its end back to its start.
-    final isVerticalAxis = edge.isVerticalAxis;
-    final flipOrigin = edge.requiresCoordinateFlip;
-    final pageLength = isVerticalAxis ? size.height : size.width;
-    final pageWidth = isVerticalAxis ? size.width : size.height;
-    // The images as they lie over the page. The front starts at the hinge
-    // unless the page's length runs from the far side; the back runs the other
-    // way, so it reads correctly once the page has turned 180°.
-    final front = _laidOver(
-      image,
-      isVerticalAxis: isVerticalAxis,
-      fromHinge: !flipOrigin,
-    );
-    final backImage = this.backImage;
-    final back = backImage == null
-        ? null
-        : _laidOver(
-            backImage,
-            isVerticalAxis: isVerticalAxis,
-            fromHinge: flipOrigin,
-          );
+    // The shadow and shading, from the lamp over the hinge. With the shadows
+    // off, none of it is worked out.
+    final shading = style.shadowOpacity > 0;
+    final lamp = PageTurnLamp(height: style.lampDistanceFromPage);
+    if (shading) {
+      _paintSurfaceShadow(canvas, frame.mesh, frame.camera, lamp);
+    }
+    final shades = _shades(frame.mesh, lamp, shading: shading);
+
+    final laid = _laidImages(frame.camera);
+    _drawPieces(canvas, frame, shown, drawn, cutCorners, shades, laid);
+    for (final (:shader, length: _, breadth: _, fromHinge: _) in laid) {
+      shader.dispose();
+    }
+  }
+
+  /// The frame on a canvas of [size]: the page as the camera sees it
+  /// ([_Camera]), mirrored for a lean toward the hinge's start, and its
+  /// slices; a backward turn is the forward turn run from its end back to
+  /// its start.
+  _Frame _frameOf(Size size) {
+    final camera = _Camera(size, edge, leanAngle);
     final clampedProgress = progress.clamp(0.0, 1.0);
-    final strips = _stripCount(style, pageLength);
-    final t =
-        (direction == PageTurnDirection.forward
-            ? clampedProgress
-            : 1 - clampedProgress) *
-        _outOfSight(style, completionAngle, fingerStart, strips);
-    final (:y, :z, :directions) = stripEnds(
+    final strips = _stripCount(style, camera.pageLength);
+    final turned = direction == PageTurnDirection.forward
+        ? clampedProgress
+        : 1 - clampedProgress;
+    final t = turned * _outOfSight(style, completionAngle, fingerStart, strips);
+    final (y: _, z: _, :directions) = stripEnds(
       t: t,
       curlIntensity: style.curlIntensity,
       completionAngle: completionAngle,
       fingerStart: fingerStart,
       strips: strips,
     );
-    // Where the camera sees each strip end, once a frame: how much bigger than
-    // its size, and how far along the page from the hinge, in page lengths.
-    final seenScale = Float64List(strips + 1);
-    final seenAlong = Float64List(strips + 1);
-    for (var k = 0; k <= strips; k++) {
-      seenScale[k] = _seenScale(z[k]);
-      seenAlong[k] = _seenAlong(y[k], seenScale[k]);
-    }
-
-    // Paint order from height: the lowest strips first. Strips behind the
-    // original page are left out.
-    final order = [
-      for (var i = 0; i < strips; i++)
-        if (!_leftOut(i, directions, seenAlong, z)) i,
-    ]..sort((a, b) => (z[a] + z[a + 1]).compareTo(z[b] + z[b + 1]));
-
-    // The shadows, from the lamp over the hinge: the lamp is as wide as makes
-    // the shadow's soft edge PageTurnConstants.softEdgePerBlurRadius blur
-    // radii wide for paper a page length from where it falls. The lamp, and
-    // how much of it the page hides from the ends of the strips drawn, are
-    // made when first used: with the shadows off, never.
-    final opacity = style.shadowOpacity;
-    final shadows = opacity > 0;
-    late final lamp = PageTurnLamp(
-      y: y,
-      z: z,
-      height: style.lampDistanceFromPage,
-      width:
-          PageTurnConstants.softEdgePerBlurRadius *
-          style.shadowBlurRadius /
-          pageLength *
-          (style.lampDistanceFromPage - 1),
+    final slices = LeanSlices(
+      leanAngle: _drawnLean(turned, strips).abs(),
+      fingerAcross: camera.mirrored ? 1 - fingerAcross : fingerAcross,
+      fingerStart: fingerStart,
+      directions: directions,
+      width: camera.width,
     );
-    Offset at(double along, double across) => isVerticalAxis
-        ? Offset(across, flipOrigin ? pageLength - along : along)
-        : Offset(flipOrigin ? pageLength - along : along, across);
-    // The shadow's colour at a darkness, which is never above the opacity;
-    // the clamp holds it to an alpha's 0 to 1 against rounding.
-    Color shadow(double darkness) =>
-        style.shadowColor.withValues(alpha: darkness.clamp(0.0, 1.0));
-    // How much of the lamp the page hides from the ends of the strips drawn.
-    late final hiddenAt = Float64List(strips + 1);
-    if (shadows) {
-      _paintSurfaceShadow(
-        canvas,
-        lamp,
-        seenAlong,
-        order,
-        pageLength,
-        pageWidth,
-        at,
-        shadow,
-      );
-      final drawn = List.filled(strips, false);
-      for (final i in order) {
-        drawn[i] = true;
+    return _Frame(camera, slices, directions, _SliceMesh(slices, camera));
+  }
+
+  /// The pieces drawn: each slice, or a turned-up slice's two flat pieces
+  /// ([_SliceMesh.pieces]), and whether the camera sees its back, its corners
+  /// running the other way round from the flat page's. A slice the book
+  /// hides wholly is left out.
+  static List<_Shown> _piecesShown(_Frame frame) {
+    final _Frame(:camera, :slices, :directions, :mesh, :book) = frame;
+    final (seenX, seenY) = (mesh.seenX, mesh.seenY);
+    final _Camera(:isVerticalAxis, :flipOrigin, :mirrored) = camera;
+    final flatSign = (isVerticalAxis != flipOrigin) != mirrored ? 1.0 : -1.0;
+    final shown = <_Shown>[];
+    for (var i = 0; i < slices.n; i++) {
+      final (first, last) = (mesh.triangleFirst[i], mesh.triangleFirst[i + 1]);
+      final pieces = mesh.pieces[i];
+      if (pieces != null) {
+        final (:above, :onTop, :onTopFirst) = pieces;
+        // Rounding can leave a piece's corners without area while points
+        // inside the slice lie a hair across the top from them: its triangles
+        // lie on the top, and are drawn with the other piece.
+        final aboveHolds = above.length >= 3 * _perCorner;
+        final onTopHolds = onTop.length >= 3 * _perCorner;
+        for (final (outline, from, to, isOnTop) in [
+          if (aboveHolds) (above, first, onTopHolds ? onTopFirst : last, false),
+          if (onTopHolds) (onTop, aboveHolds ? onTopFirst : first, last, true),
+        ]) {
+          final corners = outline.length ~/ _perCorner;
+          var area = 0.0;
+          for (var c = 0; c < corners; c++) {
+            final p = _perCorner * c, q = _perCorner * ((c + 1) % corners);
+            area +=
+                outline[p + 3] * outline[q + 4] -
+                outline[q + 3] * outline[p + 4];
+          }
+          shown.add((
+            slice: i,
+            from: from,
+            to: to,
+            outline: outline,
+            onTop: isOnTop,
+            seenBack: area * flatSign < 0,
+          ));
+        }
+        continue;
       }
-      for (var i = 0; i <= strips; i++) {
-        if ((i > 0 && drawn[i - 1]) || (i < strips && drawn[i])) {
-          hiddenAt[i] = lamp.hidden(y[i], z[i], skipFrom: i - 2, skipTo: i + 1);
+      final from = mesh.cornerFirst[i], to = mesh.cornerFirst[i + 1];
+      if (to - from < 3) continue;
+      var area = 0.0;
+      var hidden = directions[i] > math.pi;
+      for (var c = from; c < to; c++) {
+        final p = mesh.corners[c], q = mesh.corners[c + 1 < to ? c + 1 : from];
+        area += seenX[p] * seenY[q] - seenX[q] * seenY[p];
+        hidden = hidden && book.hides(frame.bookSides[p]);
+      }
+      if (hidden) continue;
+      shown.add((
+        slice: i,
+        from: first,
+        to: last,
+        outline: null,
+        onTop: false,
+        seenBack: area * flatSign < 0,
+      ));
+    }
+    return shown;
+  }
+
+  /// Which points are at corners of triangles the book cuts ([_Book.cuts]),
+  /// of the slices turned more than half a turn: 1 for those.
+  static Uint8List _cornersCutByBook(_Frame frame, List<_Shown> shown) {
+    final _Frame(:directions, :mesh, :book) = frame;
+    final cutCorners = Uint8List(mesh.count);
+    final triangles = mesh.triangles.list;
+    for (final (:slice, :from, :to, outline: _, onTop: _, seenBack: _)
+        in shown) {
+      if (directions[slice] <= math.pi) continue;
+      for (var v = from; v < to; v += 3) {
+        final p = triangles[v], q = triangles[v + 1], r = triangles[v + 2];
+        if (book.cuts(
+          frame.bookSides[p] | frame.bookSides[q] | frame.bookSides[r],
+        )) {
+          cutCorners
+            ..[p] = 1
+            ..[q] = 1
+            ..[r] = 1;
         }
       }
     }
+    return cutCorners;
+  }
 
-    // Neighbouring strips share their ends exactly; without anti-aliasing they
-    // meet without seams.
-    final imagePaint = Paint()
-      ..isAntiAlias = false
-      ..filterQuality = FilterQuality.medium;
-    final reversePaint = Paint()
-      ..isAntiAlias = false
-      ..color = style.backgroundColor;
-
-    // How dark the page is at strip end k, seen on its front (side 1) or its
-    // back (side −1): its shading, by how much less it faces the lamp than
-    // flat paper, there facing between the directions of the two strips that
-    // meet at it (or the one strip's, at the page's ends), and the page's
-    // shadow on it, taking away only the light it would have had.
-    double pageDarkness(int k, double side) {
-      final psi = k == 0
-          ? directions[0]
-          : k == strips
-          ? directions[strips - 1]
-          : (directions[k - 1] + directions[k]) / 2;
-      final lit = lamp.facing(
-        y[k],
-        z[k],
-        -math.sin(psi) * side,
-        math.cos(psi) * side,
-      );
-      return opacity *
-          (PageTurnConstants.shadingStrength * (1 - lit) + hiddenAt[k] * lit);
+  /// Each point's shading on the front and the back of [mesh], by how much
+  /// less it faces the [lamp] than flat paper, its colour ([_Shades.shadeOf]),
+  /// and whether each side is dark enough to draw anywhere; none of it where
+  /// there is no [shading].
+  _Shades _shades(_SliceMesh mesh, PageTurnLamp lamp, {required bool shading}) {
+    final count = mesh.count;
+    final opacity = style.shadowOpacity;
+    final backImage = this.backImage;
+    final darkness = shading
+        ? [Float64List(count), Float64List(count)]
+        : const <Float64List>[];
+    final colours = shading
+        ? [Int32List(count), Int32List(count)]
+        : const <Int32List>[];
+    final dark = [false, false];
+    // The shadow's colour as dark as [shade], over the paper's image, or on
+    // the side without one ([plain]) over its plain colour. Only the alpha
+    // byte changes, so each one's blend is worked out once ([plainShades]).
+    final shadowRgb = style.shadowColor.toARGB32() & 0xFFFFFF;
+    final plainShades = List<int?>.filled(256, null);
+    int shadeOf(double shade, {required bool plain}) {
+      final alpha = (shade * 255).round() & 0xFF;
+      final colour = alpha << 24 | shadowRgb;
+      if (!plain) return colour;
+      return plainShades[alpha] ??= Color.alphaBlend(
+        Color(colour),
+        style.backgroundColor,
+      ).toARGB32();
     }
 
-    for (final i in order) {
-      // The strip's ends along the page from the hinge, and its width, seen
-      // from the camera.
-      final along0 = seenAlong[i] * pageLength;
-      final along1 = seenAlong[i + 1] * pageLength;
-      final width = pageWidth * (seenScale[i] + seenScale[i + 1]) / 2;
-      final dst = _buildRect(
-        primaryPos: flipOrigin
-            ? pageLength - math.max(along0, along1)
-            : math.min(along0, along1),
-        secondaryPos: (pageWidth - width) / 2,
-        primarySize: (along1 - along0).abs(),
-        secondarySize: width,
-        isVerticalAxis: isVerticalAxis,
-      );
+    if (shading) {
+      final (y, z, ny, nz) = (mesh.y, mesh.z, mesh.normalY, mesh.normalZ);
+      for (final side in const [0, 1]) {
+        final sign = side == 0 ? 1.0 : -1.0;
+        final plain = side == 1 && backImage == null;
+        for (var k = 0; k < count; k++) {
+          final lit = lamp.facing(y[k], z[k], ny[k] * sign, nz[k] * sign);
+          final shade = opacity * PageTurnConstants.shadingStrength * (1 - lit);
+          dark[side] =
+              dark[side] || shade > PageTurnConstants.leastShadowDarkness;
+          darkness[side][k] = shade;
+          colours[side][k] = shadeOf(shade, plain: plain);
+        }
+      }
+    }
+    return (darkness: darkness, colours: colours, dark: dark, shadeOf: shadeOf);
+  }
 
-      // Where the paper comes back on itself its back shows, elsewhere its
-      // front: the strip's slice of that side's image, or on a back without
-      // one the plain reverse.
-      final seenBack = along1 < along0;
-      final laid = seenBack ? back : front;
-      if (laid == null) {
-        canvas.drawRect(dst, reversePaint);
-      } else {
-        final slice = laid.fromHinge ? i : strips - 1 - i;
-        final src = _buildRect(
-          primaryPos: slice * laid.length / strips,
-          secondaryPos: 0,
-          primarySize: laid.length / strips,
-          secondarySize: laid.width,
-          isVerticalAxis: isVerticalAxis,
+  /// Each side's image as laid over the page as [camera] sees it: its
+  /// shader, its length and breadth in pixels, and whether it starts at the
+  /// hinge. The back runs the other way, so it reads correctly once the page
+  /// has turned 180°.
+  List<_Laid> _laidImages(_Camera camera) {
+    final backImage = this.backImage;
+    final _Camera(:isVerticalAxis, :flipOrigin) = camera;
+    return [
+      for (final (face, fromHinge) in [
+        (image, !flipOrigin),
+        if (backImage != null) (backImage, flipOrigin),
+      ])
+        (
+          shader: ImageShader(
+            face,
+            TileMode.clamp,
+            TileMode.clamp,
+            Matrix4.identity().storage,
+            filterQuality: FilterQuality.medium,
+          ),
+          length: (isVerticalAxis ? face.height : face.width).toDouble(),
+          breadth: (isVerticalAxis ? face.width : face.height).toDouble(),
+          fromHinge: fromHinge,
+        ),
+    ];
+  }
+
+  /// Writes the flat point ([a], [s])'s spot in the image [laid] to [out] at
+  /// [at], as [camera] lays it over the page.
+  static void _spotInto(
+    _Laid laid,
+    _Camera camera,
+    double a,
+    double s,
+    Float32List out,
+    int at,
+  ) {
+    final (:length, :breadth, :fromHinge, shader: _) = laid;
+    final _Camera(:isVerticalAxis, :mirrored, :width) = camera;
+    final along = (fromHinge ? s : 1 - s) * length;
+    final across = (mirrored ? width - a : a) / width * breadth;
+    out[at] = isVerticalAxis ? across : along;
+    out[at + 1] = isVerticalAxis ? along : across;
+  }
+
+  /// Draws the pieces [shown] of [frame] on [canvas] in the painting order
+  /// [drawn], each run of them seen from the same side drawn together, in as
+  /// few draws as its vertices fit in ([PageTurnTriangles.maxVertices]): each
+  /// triangle with the image [laid] over it and, where that side of the page
+  /// is dark enough to draw anywhere, its shading ([shades]) over the image
+  /// (without an image, the shaded plain colour). The triangles the book
+  /// hides part of are cut as [_Book] says, those with corners the book cuts
+  /// ([cutCorners]) take the corners it puts on their edges, and each part of
+  /// a piece of a slice cut in two is cut down to the piece's side of each
+  /// cut.
+  void _drawPieces(
+    Canvas canvas,
+    _Frame frame,
+    List<_Shown> shown,
+    List<PageTurnPaintedPiece> drawn,
+    Uint8List cutCorners,
+    _Shades shades,
+    List<_Laid> laid,
+  ) {
+    final _Frame(:camera, :directions, :mesh, :book) = frame;
+    final (count, seenX, seenY) = (mesh.count, mesh.seenX, mesh.seenY);
+    final (:darkness, :colours, :dark, :shadeOf) = shades;
+    final backImage = this.backImage;
+    final triangles = mesh.triangles.list;
+
+    // Each point's spot in each side's image, two numbers a point.
+    Float32List spotsIn(int side) {
+      final spots = Float32List(2 * count);
+      for (var k = 0; k < count; k++) {
+        _spotInto(laid[side], camera, mesh.a[k], mesh.s[k], spots, 2 * k);
+      }
+      return spots;
+    }
+
+    late final frontSpots = spotsIn(0);
+    late final backSpots = backImage == null ? null : spotsIn(1);
+
+    final batch = PageTurnTriangles(
+      seenX,
+      seenY,
+      count,
+      corners: mesh.triangles.length,
+    );
+    // Working space for the triangles cut ([PageTurnPolygon.cut]): a
+    // triangle, its outline with the corners the book puts on its edges, the
+    // parts kept, and a part fanned from its middle.
+    final triangle = PageTurnPolygon(PageTurnPolygon.onPaper);
+    final outline = PageTurnPolygon(PageTurnPolygon.onPaper);
+    final keptA = PageTurnPolygon(PageTurnPolygon.onPaper),
+        keptB = PageTurnPolygon(PageTurnPolygon.onPaper);
+    final fan = PageTurnPolygon(PageTurnPolygon.onPaper);
+    for (var d = 0; d < drawn.length; d++) {
+      final (:piece, :cuts) = drawn[d];
+      final (:slice, :from, :to, :seenBack, outline: _, onTop: _) =
+          shown[piece];
+      final side = seenBack ? 1 : 0;
+      final plain = seenBack && backImage == null;
+      final shaded = dark[side];
+      final spots = seenBack ? backSpots : frontSpots;
+      final sideColours = shaded ? colours[side] : null;
+
+      // Draws the triangles added so far, all seen from this side. The
+      // picture recorded keeps what it draws from, so the vertices and, once
+      // every slice is drawn, the shaders are released here.
+      void draw() {
+        if (batch.isEmpty) return;
+        final vertices = batch.vertices(spotted: !plain, coloured: shaded);
+        canvas.drawVertices(
+          vertices,
+          // The shading's colours over the image; without an image, the
+          // colours alone.
+          !shaded
+              ? BlendMode.srcOver
+              : plain
+              ? BlendMode.dst
+              : BlendMode.dstOver,
+          plain
+              ? (Paint()..color = style.backgroundColor)
+              : (Paint()..shader = laid[side].shader),
         );
-        canvas.drawImageRect(laid.image, src, dst, imagePaint);
+        vertices.dispose();
+        batch.clear();
       }
 
-      // The page's shadow on the strip and its shading, from how dark the
-      // page is at the strip's two ends, running from one to the other.
-      if (shadows) {
-        final side = seenBack ? -1.0 : 1.0;
-        final dark0 = pageDarkness(i, side);
-        final dark1 = pageDarkness(i + 1, side);
-        if (dark0 > PageTurnConstants.leastShadowDarkness ||
-            dark1 > PageTurnConstants.leastShadowDarkness) {
-          canvas.drawRect(
-            dst,
-            Paint()
-              ..isAntiAlias = false
-              ..shader = ui.Gradient.linear(at(along0, 0), at(along1, 0), [
-                shadow(dark0),
-                shadow(dark1),
-              ]),
+      // Adds [polygon] as seen, fanned from its first corner.
+      void addPolygon(PageTurnPolygon polygon) {
+        final cornerSpots = Float32List(2 * polygon.length);
+        if (!plain) {
+          for (var c = 0; c < polygon.length; c++) {
+            _spotInto(
+              laid[side],
+              camera,
+              polygon.a(c),
+              polygon.s(c),
+              cornerSpots,
+              2 * c,
+            );
+          }
+        }
+        void corner(int c) {
+          final (x, y) = camera.seen(polygon.x(c), polygon.y(c), polygon.z(c));
+          final colour = shaded ? shadeOf(polygon.d(c), plain: plain) : 0;
+          batch.add(x, y, colour, cornerSpots[2 * c], cornerSpots[2 * c + 1]);
+        }
+
+        for (var c = 1; c + 1 < polygon.length; c++) {
+          if (!batch.hasRoom(3)) draw();
+          corner(0);
+          corner(c);
+          corner(c + 1);
+        }
+      }
+
+      final keep = [for (final cut in cuts) camera.planeOf(cut)];
+      // [part] cut down to the piece's side of each cut.
+      PageTurnPolygon kept(PageTurnPolygon part) {
+        for (final plane in keep) {
+          final into = identical(part, keptA) ? keptB : keptA;
+          part.cut(plane, into);
+          part = into;
+        }
+        return part;
+      }
+
+      final behind = directions[slice] > math.pi;
+      for (var v = from; v < to; v += 3) {
+        final p = triangles[v], q = triangles[v + 1], r = triangles[v + 2];
+        var cutByBook = false;
+        if (behind) {
+          final sides =
+              frame.bookSides[p] | frame.bookSides[q] | frame.bookSides[r];
+          if (book.hides(sides)) continue;
+          cutByBook = book.cuts(sides);
+        }
+        if (!cutByBook &&
+            keep.isEmpty &&
+            cutCorners[p] + cutCorners[q] + cutCorners[r] < 2) {
+          if (!batch.hasRoom(3)) draw();
+          batch.addPoints(p, q, r, sideColours, spots);
+          continue;
+        }
+        final ends = [p, q, r];
+        triangle.clear();
+        for (final k in ends) {
+          triangle.addOnPaper(
+            mesh.x[k],
+            mesh.y[k],
+            mesh.z[k],
+            mesh.a[k],
+            mesh.s[k],
+            shaded ? darkness[side][k] : 0,
           );
         }
+        if (cutByBook) {
+          for (final part in book.partsOutside(triangle)) {
+            addPolygon(kept(part));
+          }
+          continue;
+        }
+        outline.clear();
+        for (var c = 0; c < 3; c++) {
+          outline.addCorner(triangle, c);
+          if (cutCorners[ends[c]] & cutCorners[ends[(c + 1) % 3]] != 0) {
+            book.addPointsOn(triangle, c, (c + 1) % 3, outline);
+          }
+        }
+        final part = kept(outline);
+        if (outline.length > 3 && part.length > 2) {
+          fan
+            ..clear()
+            ..addMiddle(part);
+          for (var c = 0; c < part.length; c++) {
+            fan.addCorner(part, c);
+          }
+          fan.addCorner(part, 0);
+          addPolygon(fan);
+        } else {
+          addPolygon(part);
+        }
       }
+      if (d + 1 < drawn.length &&
+          shown[drawn[d + 1].piece].seenBack == seenBack) {
+        continue;
+      }
+      draw();
     }
   }
 
-  /// Paints the page's shadow on the surfaces under the page, before the page
-  /// ([paint] step 4): the stack's top, and beyond the hinge the surface the
-  /// page lands on where it is seen beside the stack, each
-  /// [PageTurnConstants.shadowReach] page lengths out from the hinge. The
-  /// shadow is worked out at points [PageTurnConstants.shadowSampleSpacing]
-  /// logical pixels apart, only where the camera sees the surface: not under
-  /// the strips in [order], whose ends the camera sees [seenAlong] the page
-  /// from the hinge, in page lengths. Each surface is filled as one shape with
-  /// a gradient through the points.
+  /// Paints the page's shadow on the surfaces under it, before the page: the
+  /// stack's top over the page's place and, beyond the hinge, the surface the
+  /// page lands on where it is seen beside the stack, each the page's width
+  /// across and [PageTurnConstants.shadowReach] page lengths out.
   ///
-  /// [at] places a point given along the page from the hinge and across it, in
-  /// logical pixels; [shadow] is the shadow's colour at a darkness.
+  /// The paper above each surface, on its side of the hinge, casts its shadow
+  /// point by point from the [lamp] ([PageTurnLamp.fall]) round each band's
+  /// outline, so the shadow's edges follow the curves the lamp casts straight
+  /// edges into. Paper lying on a surface, within
+  /// [PageTurnConstants.shadowTouchTolerance], casts none. A slice edge-on to
+  /// the lamp in a row is cast as its two sides, so each part's shadow runs
+  /// one way round and overlapping shadows are drawn once. Each surface's
+  /// shadow is blurred by [PageTurnStyle.shadowBlurRadius] and clipped to the
+  /// surface.
   void _paintSurfaceShadow(
     Canvas canvas,
+    _SliceMesh mesh,
+    _Camera camera,
     PageTurnLamp lamp,
-    Float64List seenAlong,
-    List<int> order,
-    double pageLength,
-    double pageWidth,
-    Offset Function(double along, double across) at,
-    Color Function(double darkness) shadow,
   ) {
+    final slices = mesh.slices;
+    final width = slices.width;
     const reach = PageTurnConstants.shadowReach;
-    final points = math.max(
-      1,
-      (reach * pageLength / PageTurnConstants.shadowSampleSpacing).ceil(),
-    );
-    final spacing = reach / points;
+    const touch = PageTurnConstants.shadowTouchTolerance;
+    final height = lamp.height;
 
-    // Where the page is seen over the surfaces, along it from the hinge in
-    // page lengths: the stretches its strips cover, joined.
-    final spans = [
-      for (final i in order)
-        (
-          math.min(seenAlong[i], seenAlong[i + 1]),
-          math.max(seenAlong[i], seenAlong[i + 1]),
-        ),
-    ]..sort((p, q) => p.$1.compareTo(q.$1));
-    final covered = <(double, double)>[];
-    for (final span in spans) {
-      if (covered.isNotEmpty && span.$1 <= covered.last.$2) {
-        covered.last = (covered.last.$1, math.max(covered.last.$2, span.$2));
-      } else {
-        covered.add(span);
-      }
-    }
-    // Whether the camera sees the surface within a point's spacing of where
-    // it is seen.
-    bool inSight(double along) {
-      for (var c = 0; c < covered.length; c++) {
-        final (from, to) = covered[c];
-        if (from <= along - spacing && along + spacing <= to) return false;
-      }
-      return true;
-    }
-
-    // A shape filled with a gradient through the points where there is
-    // shadow and those either side of them, the points seen at [alongs].
-    void fill(Path shape, Float64List alongs, Float64List darkness) {
-      if (!darkness.any((d) => d > PageTurnConstants.leastShadowDarkness)) {
-        return;
-      }
-      final last = alongs.length - 1;
-      bool kept(int j) =>
-          j == 0 ||
-          j == last ||
-          darkness[j - 1] > 0 ||
-          darkness[j] > 0 ||
-          darkness[j + 1] > 0;
-      var count = 0;
-      for (var j = 0; j <= last; j++) {
-        if (kept(j)) count++;
-      }
-      final colors = <Color>[], stops = Float64List(count);
-      var stop = 0;
-      for (var j = 0; j <= last; j++) {
-        if (kept(j)) {
-          colors.add(shadow(darkness[j]));
-          stops[stop++] = (alongs[j] - alongs[0]) / (alongs[last] - alongs[0]);
-        }
-      }
-      canvas.drawPath(
-        shape,
-        Paint()
-          ..shader = ui.Gradient.linear(
-            at(alongs[0] * pageLength, 0),
-            at(alongs[last] * pageLength, 0),
-            colors,
-            stops,
-          ),
-      );
-    }
-
-    // The stack's top, z = 0.
-    final opacity = style.shadowOpacity;
-    final stack = lamp.alongSurface(
-      ey: 1,
-      ez: 0,
-      ny: 0,
-      nz: 1,
-      reach: reach,
-      points: points,
-      seen: (point) => inSight(point * spacing),
-    );
-    // The points' places along the page, and their darkness, worked out in
-    // place over how much of the lamp is hidden from them.
-    final stackAlongs = Float64List(points + 1);
-    for (var j = 0; j <= points; j++) {
-      stackAlongs[j] = j * spacing;
-      stack[j] *= opacity;
-    }
-    fill(
-      Path()..addPolygon([
-        at(0, 0),
-        at(reach * pageLength, 0),
-        at(reach * pageLength, pageWidth),
-        at(0, pageWidth),
-      ], true),
-      stackAlongs,
-      stack,
-    );
-
-    // The surface the page lands on: a plane through the hinge at the
-    // completion angle, seen beside the stack, where what is further out is
-    // seen further from it, while D·cos θ < cameraAlong·sin θ (θ up to about
-    // 263°; beyond that it is behind the stack).
+    // The surfaces, each running (ey, ez) from the hinge: the stack's top, and
+    // the landing surface while the camera sees it beside the stack. The
+    // paper casting a shadow on each is kept between planes (cx, cy, cz, c),
+    // where cx·x + cy·y + cz·z + c is at least 0: its side of the hinge, above
+    // the touch tolerance, and on the landing surface within its reach.
     final angle = completionAngle * math.pi / 180;
     final cos = math.cos(angle), sin = math.sin(angle);
-    if (!(PageTurnConstants.cameraDistance * cos <
-        PageTurnConstants.cameraAlong * sin)) {
-      return;
+    final surfaces = [
+      (
+        ey: 1.0,
+        ez: 0.0,
+        onTop: true,
+        bounds: const [(0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, -touch)],
+      ),
+      if (PageTurnConstants.cameraDistance * cos <
+          PageTurnConstants.cameraAlong * sin)
+        (
+          ey: cos,
+          ez: sin,
+          onTop: false,
+          bounds: [
+            (0.0, -1.0, 0.0, 0.0),
+            (0.0, sin, -cos, -touch),
+            (0.0, height - reach * sin, reach * cos, -height * reach * cos),
+          ],
+        ),
+    ];
+
+    final paint = Paint()
+      ..color = style.shadowColor.withValues(
+        alpha: style.shadowOpacity * PageTurnConstants.surfaceShadowStrength,
+      );
+    // MaskFilter.blur takes only a sigma above 0: at a radius of 0 the
+    // shadow is sharp.
+    if (style.shadowBlurRadius > 0) {
+      paint.maskFilter = MaskFilter.blur(
+        BlurStyle.normal,
+        Shadow.convertRadiusToSigma(style.shadowBlurRadius),
+      );
     }
-    final alongs = Float64List(points + 1);
-    for (var j = 0; j <= points; j++) {
-      alongs[j] = _seenAlong(cos * j * spacing, _seenScale(sin * j * spacing));
+    final (lyingX, lyingY, lyingZ) = (mesh.lyingX, mesh.lyingY, mesh.lyingZ);
+    final outlines = mesh.outlines.list, outlineFirst = mesh.outlineFirst;
+    // Working space for cutting the bands ([PageTurnPolygon.cut]): a band,
+    // the polygon a cut puts the part kept into, the two swapped after each
+    // cut, and the band's side beyond where its slice is edge-on to the lamp.
+    var part = PageTurnPolygon(PageTurnPolygon.inSpace);
+    var into = PageTurnPolygon(PageTurnPolygon.inSpace);
+    final side = PageTurnPolygon(PageTurnPolygon.inSpace);
+    for (final (:ey, :ez, :onTop, :bounds) in surfaces) {
+      // Where the camera sees the point [along] the surface from the hinge,
+      // [across] the page.
+      Offset seenOn(double across, double along) {
+        final (seenX, seenY) = camera.seen(across, along * ey, along * ez);
+        return Offset(seenX, seenY);
+      }
+
+      final shape = Path();
+      var shadowed = false;
+      // Adds the shadow of the [polygon], which is nowhere edge-on to the
+      // lamp, to the shape, one way round.
+      void cast(PageTurnPolygon polygon) {
+        if (polygon.length < 3) return;
+        shadowed = true;
+        final seen = [
+          for (var k = 0; k < polygon.length; k++)
+            seenOn(polygon.x(k), lamp.fall(polygon.y(k), polygon.z(k), ey, ez)),
+        ];
+        var area = 0.0;
+        for (var k = 0; k < seen.length; k++) {
+          final (p, q) = (seen[k], seen[(k + 1) % seen.length]);
+          area += p.dx * q.dy - q.dx * p.dy;
+        }
+        shape.addPolygon(area < 0 ? seen.reversed.toList() : seen, true);
+      }
+
+      for (var i = 0; i < slices.n; i++) {
+        final (nx, ny, nz) = slices.sliceNormal(i);
+        for (var b = mesh.bandFirst[i]; b < mesh.bandFirst[i + 1]; b++) {
+          part.clear();
+          for (var o = outlineFirst[b]; o < outlineFirst[b + 1]; o++) {
+            final k = outlines[o];
+            part.add(lyingX[k], lyingY[k], lyingZ[k]);
+          }
+          for (final bound in bounds) {
+            part.cut(bound, into);
+            (part, into) = (into, part);
+          }
+          if (part.length < 3) continue;
+          // The two sides of where across the page the slice's plane meets
+          // the lamp's line, unless the plane runs along that line.
+          if (nx != 0) {
+            final edgeOn =
+                part.x(0) + (ny * part.y(0) + nz * (part.z(0) - height)) / nx;
+            part.cut((1, 0, 0, -edgeOn), into, side);
+            (part, into) = (into, part);
+            cast(side);
+          }
+          cast(part);
+        }
+      }
+
+      if (!shadowed) continue;
+      canvas.save();
+      if (onTop) {
+        // The stack's top lies flat, so the camera sees it as the canvas's
+        // rectangle.
+        canvas.clipRect(Rect.fromPoints(seenOn(0, 0), seenOn(width, reach)));
+      } else {
+        canvas.clipPath(
+          Path()..addPolygon([
+            seenOn(0, 0),
+            seenOn(width, 0),
+            seenOn(width, reach),
+            seenOn(0, reach),
+          ], true),
+        );
+      }
+      canvas
+        ..drawPath(shape, paint)
+        ..restore();
     }
-    final landing = lamp.alongSurface(
-      ey: cos,
-      ez: sin,
-      ny: sin,
-      nz: -cos,
-      reach: reach,
-      points: points,
-      seen: (point) => inSight(alongs[point]),
+  }
+
+  /// The [shown] pieces in the order they are painted in, so that paper
+  /// nearer the camera covers paper behind it, each with the cuts that keep
+  /// the part of it painted there (none for a whole piece).
+  ///
+  /// Straight, the slices are level strips seen from above, painted whole
+  /// from the lowest to the highest by their middle height. Leaned, they are
+  /// ordered by [PageTurnDepthOrder], whose measure of distance is the angle
+  /// about the held spot's line ([LeanSlices.heldLine]) from the camera's
+  /// side: every slice line lies in a plane through that line, so the angle
+  /// grows along any line of sight and each slice spans the angles of its
+  /// lines and corners. Slices with no fold between them, and the paper on
+  /// the stack's top, each lie in one plane: a flat group.
+  List<PageTurnPaintedPiece> _paintingOrder(
+    List<_Shown> shown,
+    _SliceMesh mesh,
+    Float64List directions,
+  ) {
+    final count = shown.length;
+    final slices = mesh.slices, x = mesh.x, y = mesh.y, z = mesh.z;
+    // Each piece's corners, one piece's after another's: piece d's from
+    // first[d] up to first[d + 1], each [_perCorner] numbers: where it lies
+    // (across, along and up) and where the camera sees it on the canvas.
+    final first = Int32List(count + 1);
+    for (var d = 0; d < count; d++) {
+      final (:slice, :outline, from: _, to: _, onTop: _, seenBack: _) =
+          shown[d];
+      first[d + 1] =
+          first[d] +
+          (outline == null
+              ? mesh.cornerFirst[slice + 1] - mesh.cornerFirst[slice]
+              : outline.length ~/ _perCorner);
+    }
+    final corners = Float64List(_perCorner * first[count]);
+    for (var d = 0; d < count; d++) {
+      final (:slice, :outline, from: _, to: _, onTop: _, seenBack: _) =
+          shown[d];
+      if (outline != null) {
+        corners.setAll(_perCorner * first[d], outline);
+        continue;
+      }
+      for (var c = first[d]; c < first[d + 1]; c++) {
+        final k = mesh.corners[mesh.cornerFirst[slice] + c - first[d]];
+        final at = _perCorner * c;
+        corners
+          ..[at] = x[k]
+          ..[at + 1] = y[k]
+          ..[at + 2] = z[k]
+          ..[at + 3] = mesh.seenX[k]
+          ..[at + 4] = mesh.seenY[k];
+      }
+    }
+    if (!slices.leans) {
+      // A piece is flat, each strip level along its lines, so its lowest and
+      // highest points are among its corners.
+      final height = Float64List(count);
+      for (var d = 0; d < count; d++) {
+        var lowest = double.infinity, highest = double.negativeInfinity;
+        for (var c = first[d]; c < first[d + 1]; c++) {
+          lowest = math.min(lowest, corners[_perCorner * c + 2]);
+          highest = math.max(highest, corners[_perCorner * c + 2]);
+        }
+        height[d] = (lowest + highest) / 2;
+      }
+      final order = [for (var d = 0; d < count; d++) d]
+        ..sort((p, q) => height[p].compareTo(height[q]));
+      return [for (final d in order) (piece: d, cuts: const <PageTurnCut>[])];
+    }
+
+    // The ways square to the held spot's line, each a unit long: u toward the
+    // camera, square to the line, and v square to both.
+    final (:point, :direction) = slices.heldLine;
+    final (ax, ay, az) = point;
+    final (ex, ey, ez) = direction;
+    final cameraX = slices.width / 2;
+    const cameraY = PageTurnConstants.cameraAlong;
+    const cameraZ = PageTurnConstants.cameraDistance;
+    final toCamera =
+        (cameraX - ax) * ex + (cameraY - ay) * ey + (cameraZ - az) * ez;
+    var ux = cameraX - ax - toCamera * ex;
+    var uy = cameraY - ay - toCamera * ey;
+    var uz = cameraZ - az - toCamera * ez;
+    final uLength = math.sqrt(ux * ux + uy * uy + uz * uz);
+    ux /= uLength;
+    uy /= uLength;
+    uz /= uLength;
+    final vx = ey * uz - ez * uy,
+        vy = ez * ux - ex * uz,
+        vz = ex * uy - ey * ux;
+
+    // The point (px, py, pz)'s offset from the held spot's line, along u and
+    // along v: how far it is from the line, and its angle about it.
+    (double, double) offset(double px, double py, double pz) {
+      final (dx, dy, dz) = (px - ax, py - ay, pz - az);
+      return (dx * ux + dy * uy + dz * uz, dx * vx + dy * vy + dz * vz);
+    }
+
+    double fromLine(int k) {
+      final (alongU, alongV) = offset(x[k], y[k], z[k]);
+      return math.sqrt(alongU * alongU + alongV * alongV);
+    }
+
+    // Each piece's nearest and furthest angle: a whole slice's from its lines'
+    // far ends and the page's corners on it, a part's from its corners.
+    final near = Float64List(count), far = Float64List(count);
+    final angles = <double>[];
+    void addAngle(double px, double py, double pz) {
+      final (alongU, alongV) = offset(px, py, pz);
+      if (math.sqrt(alongU * alongU + alongV * alongV) <=
+          PageTurnConstants.axisTolerance) {
+        return;
+      }
+      angles.add(math.atan2(alongV, alongU));
+    }
+
+    void addPoint(int k) => addAngle(x[k], y[k], z[k]);
+
+    for (var d = 0; d < count; d++) {
+      final i = shown[d].slice;
+      angles.clear();
+      if (shown[d].outline != null) {
+        for (var c = first[d]; c < first[d + 1]; c++) {
+          final at = _perCorner * c;
+          addAngle(corners[at], corners[at + 1], corners[at + 2]);
+        }
+      } else {
+        for (final line in [i, i + 1]) {
+          if (line >= slices.n) continue;
+          final from = mesh.lineFirst[line], to = mesh.lineFirst[line + 1] - 1;
+          if (to < from) continue;
+          addPoint(fromLine(from) >= fromLine(to) ? from : to);
+        }
+        for (var c = mesh.cornerFirst[i]; c < mesh.cornerFirst[i + 1]; c++) {
+          if (mesh.corners[c] >= mesh.edgeFirst) addPoint(mesh.corners[c]);
+        }
+      }
+      if (angles.isEmpty) {
+        near[d] = far[d] = math.pi;
+        continue;
+      }
+      final (nearest, furthest) = _angleRange(angles);
+      near[d] = nearest;
+      far[d] = furthest;
+    }
+
+    // Each slice's flat group, by the group's first slice; the paper on the
+    // stack's top, past every slice's.
+    final group = Int32List(slices.n);
+    for (var i = 1; i < slices.n; i++) {
+      group[i] = directions[i] == directions[i - 1] ? group[i - 1] : i;
+    }
+
+    // Each piece's corners on the canvas, with their nearness to the camera:
+    // the reciprocal of their depth below it.
+    final cornerX = Float64List(first[count]);
+    final cornerY = Float64List(first[count]);
+    final nearness = Float64List(first[count]);
+    for (var c = 0; c < first[count]; c++) {
+      final at = _perCorner * c;
+      cornerX[c] = corners[at + 3];
+      cornerY[c] = corners[at + 4];
+      nearness[c] = 1 / (PageTurnConstants.cameraDistance - corners[at + 2]);
+    }
+    return PageTurnDepthOrder.order(
+      x: cornerX,
+      y: cornerY,
+      w: nearness,
+      first: first,
+      near: near,
+      far: far,
+      group: Int32List.fromList([
+        for (final piece in shown) piece.onTop ? slices.n : group[piece.slice],
+      ]),
     );
-    // Their darkness, worked out in place as for the stack's top, and by how
-    // much less the surface faces the lamp there than flat paper.
-    for (var j = 0; j <= points; j++) {
-      landing[j] *=
-          opacity *
-          lamp.facing(cos * j * spacing, sin * j * spacing, sin, -cos);
+  }
+
+  /// The range of a slice's angles about the held spot's line ([angles], from
+  /// −π to π, at least one), nearest and furthest from 0 to π: over the
+  /// smallest arc of the circle holding them, which reaches 0 if it crosses
+  /// the camera's side of the plane through the line and the camera, and π if
+  /// it crosses the far side.
+  static (double, double) _angleRange(List<double> angles) {
+    angles.sort();
+    final count = angles.length;
+    // The arc is the circle but its widest gap between neighbouring angles.
+    var widest = angles.first + 2 * math.pi - angles.last;
+    var gap = count - 1;
+    for (var k = 0; k + 1 < count; k++) {
+      final width = angles[k + 1] - angles[k];
+      if (width > widest) {
+        widest = width;
+        gap = k;
+      }
     }
-    final farHalf = pageWidth / 2 * _seenScale(sin * reach);
-    fill(
-      Path()..addPolygon([
-        at(0, 0),
-        at(alongs[points] * pageLength, pageWidth / 2 - farHalf),
-        at(alongs[points] * pageLength, pageWidth / 2 + farHalf),
-        at(0, pageWidth),
-      ], true),
-      alongs,
-      landing,
-    );
+    final start = angles[(gap + 1) % count], end = angles[gap];
+    final throughPi = start > end;
+    final throughZero = throughPi
+        ? start <= 0 || end >= 0
+        : start <= 0 && end >= 0;
+    var near = math.pi, far = 0.0;
+    for (final angle in angles) {
+      near = math.min(near, angle.abs());
+      far = math.max(far, angle.abs());
+    }
+    return (throughZero ? 0.0 : near, throughPi ? math.pi : far);
   }
 
   /// Where the paper at [paperPosition] (0 at the hinge, 1 at the free edge)
   /// is seen at a forward turn's [progress], in page lengths along the page
-  /// from the hinge, as [paint] draws it on a page [pageLength] logical pixels
-  /// long with [style], [completionAngle] and [fingerStart]: between the ends
-  /// of its strip, as far along as it is along the strip, since the strip's
-  /// slice of the image is stretched evenly over it.
+  /// from the hinge, as [paint] draws a page [pageLength] logical pixels long
+  /// with [style], [completionAngle] and [fingerStart]: where the side view's
+  /// turns lay it, before any is laid on the stack's top.
   static double paperAlong({
     required double progress,
     required double paperPosition,
@@ -501,6 +936,21 @@ class PageTurnPainter extends CustomPainter {
   static int _stripCount(PageTurnStyle style, double pageLength) =>
       math.max(1, math.min(style.segments, pageLength.floor()));
 
+  /// The lean angle, in degrees, [paint] draws at a forward turn's
+  /// [progress]. Where the straight page goes out of sight before the turn's
+  /// end ([_outOfSight] below 1), the lean eases out over the last
+  /// [PageTurnConstants.leanEaseOut] of the turn as [leanAngle]·x(2 − x), x
+  /// the share still to go, so the turn ends as the straight one does.
+  /// Otherwise it is [leanAngle] all along: every slice ends at the completion
+  /// angle, where the page lies as the straight one does at any lean.
+  double _drawnLean(double progress, int strips) {
+    if (_outOfSight(style, completionAngle, fingerStart, strips) == 1) {
+      return leanAngle;
+    }
+    final left = math.min(1.0, (1 - progress) / PageTurnConstants.leanEaseOut);
+    return leanAngle * left * (2 - left);
+  }
+
   /// How far [_outOfSight] steps back from the end of the turn at a time, in
   /// turn progress.
   static const double _outOfSightStep = 1 / 64;
@@ -509,25 +959,19 @@ class PageTurnPainter extends CustomPainter {
   /// progress.
   static const double _outOfSightPrecision = 1e-4;
 
-  /// How many of [_outOfSight]'s latest answers are kept: enough for several
-  /// turns animating at once with different settings.
-  static const int _outOfSightAnswersKept = 8;
+  /// [_outOfSight]'s latest answers: enough for several turns animating at
+  /// once with different settings.
+  static final _outOfSightAnswers =
+      _Answers<(double, double, double, int), double>(8);
 
-  /// [_outOfSight]'s answers by its inputs, the most recently asked for last.
-  static final _outOfSightAnswers = <(double, double, double, int), double>{};
-
-  /// The turn progress at which the page goes out of sight behind the stack
-  /// for the rest of the turn, as [paint] draws a page cut into [strips]
-  /// strips with [style], [completionAngle] and [fingerStart]; 1 where the
-  /// page is in sight at the end of the turn, as on a surface seen beside the
-  /// stack. [paint] and [paperAlong] run a forward turn's progress over the
-  /// turn up to it.
-  ///
-  /// It is found from the end of the turn: stepping back [_outOfSightStep] at
-  /// a time to a turn progress at which the page is in sight, then halving the
-  /// step after it to within [_outOfSightPrecision]. At the answer the page is
-  /// out of sight. The latest answers are kept ([_outOfSightAnswersKept]), as
-  /// [paint] asks with the same inputs on every frame of a turn.
+  /// The turn progress at which the book hides all of the straight page cut
+  /// into [strips] strips with [style], [completionAngle] and [fingerStart]
+  /// ([_Book.hidesAll]), or 1 where some of it stays in sight to the end.
+  /// [paint] and [paperAlong] run the turn only up to it, so a turn that ends
+  /// behind the stack ends as its last paper goes out of sight. The answer is
+  /// the same at every width, so it is found at 1: stepping back from the end
+  /// by [_outOfSightStep], then halving to [_outOfSightPrecision]. The latest
+  /// answers are kept, as every frame of a turn asks again.
   static double _outOfSight(
     PageTurnStyle style,
     double completionAngle,
@@ -535,23 +979,36 @@ class PageTurnPainter extends CustomPainter {
     int strips,
   ) {
     final inputs = (style.curlIntensity, completionAngle, fingerStart, strips);
-    final known = _outOfSightAnswers.remove(inputs);
-    if (known != null) return _outOfSightAnswers[inputs] = known;
+    return _outOfSightAnswers.of(
+      inputs,
+      () => _findOutOfSight(style, completionAngle, fingerStart, strips),
+    );
+  }
+
+  /// Finds [_outOfSight]'s answer.
+  static double _findOutOfSight(
+    PageTurnStyle style,
+    double completionAngle,
+    double fingerStart,
+    int strips,
+  ) {
+    final book = _Book(1);
     bool inSight(double t) {
-      final (:y, :z, :directions) = stripEnds(
+      final (y: _, z: _, :directions) = stripEnds(
         t: t,
         curlIntensity: style.curlIntensity,
         completionAngle: completionAngle,
         fingerStart: fingerStart,
         strips: strips,
       );
-      final seenAlong = [
-        for (var k = 0; k <= strips; k++) _seenAlong(y[k], _seenScale(z[k])),
-      ];
-      for (var i = 0; i < strips; i++) {
-        if (!_leftOut(i, directions, seenAlong, z)) return true;
-      }
-      return false;
+      final page = LeanSlices(
+        leanAngle: 0,
+        fingerAcross: PageTurnInputs.standardFingerAcross,
+        fingerStart: fingerStart,
+        directions: directions,
+        width: 1,
+      );
+      return !book.hidesAll(page, directions);
     }
 
     // The flat page at the start of the turn is in sight, so the steps back
@@ -572,10 +1029,7 @@ class PageTurnPainter extends CustomPainter {
         }
       }
     }
-    if (_outOfSightAnswers.length == _outOfSightAnswersKept) {
-      _outOfSightAnswers.remove(_outOfSightAnswers.keys.first);
-    }
-    return _outOfSightAnswers[inputs] = unseen;
+    return unseen;
   }
 
   /// How much bigger than its size the camera sees a point at height [z].
@@ -588,38 +1042,6 @@ class PageTurnPainter extends CustomPainter {
   static double _seenAlong(double y, double scale) =>
       PageTurnConstants.cameraAlong +
       (y - PageTurnConstants.cameraAlong) * scale;
-
-  /// Whether the original page, the flat page from the hinge to the free edge
-  /// where the page lay before the turn, hides the paper at height [z] that
-  /// the camera sees [along] the page from the hinge, in page lengths: it is
-  /// at or below the original page's level and the camera sees it within the
-  /// original page, other than on the hinge line itself, which every turn
-  /// passes through.
-  ///
-  /// Only paper that has turned more than half a turn is tested ([_leftOut]):
-  /// paper turned less cannot be behind the stack, as it lies on or above the
-  /// desk. Its height is a sum of the strips' rises, so where it lies on the
-  /// desk it can come out a little below the original page's level (with a
-  /// finger start, 0.0004 page lengths at 100 strips), which this test would
-  /// take for paper behind the page. Paper turned more than half a turn at the
-  /// original page's level lies on the back of the stack: at the end of a 360°
-  /// turn, the whole page.
-  static bool _behindOriginalPage(double along, double z) =>
-      z <= 0 && along > 0 && along <= 1;
-
-  /// Whether [paint] leaves out strip [i], from strip end i to i + 1, given
-  /// the strips' [directions] and where the camera sees their ends, [seenAlong]
-  /// the page at heights [z]: paper turned more than half a turn that the
-  /// original page hides at either end ([_behindOriginalPage]).
-  static bool _leftOut(
-    int i,
-    List<double> directions,
-    List<double> seenAlong,
-    List<double> z,
-  ) =>
-      directions[i] > math.pi &&
-      (_behindOriginalPage(seenAlong[i], z[i]) ||
-          _behindOriginalPage(seenAlong[i + 1], z[i + 1]));
 
   /// The ends of the page's [strips] strips at turn progress [t] (0: flat on
   /// the stack; 1: turned) with the style's [curlIntensity], the
@@ -654,25 +1076,13 @@ class PageTurnPainter extends CustomPainter {
   /// ```
   ///
   /// with θ the completion angle in radians and i the curl intensity. The page
-  /// curls up from its free edge, rolls over the hinge and lies down on the
-  /// surface at the completion angle. The hinge side turns onto the surface,
-  /// slowly at first: at 360° (w = 0) it lands at the end, and the smaller the
-  /// angle (up to w = 1 at 180°), the sooner it lands. The roll forms early and
-  /// as far as k lets it: k nears 0 (a straight page) as the curl intensity
-  /// nears 0 and nears 1 as it grows, so a tighter curl carries the free edge
-  /// closer past the hinge. m keeps the roll from turning paper past the
-  /// surface, so the roll gives way as the hinge side lands. a and b move the
-  /// bend along the page: gathered at the free edge at first (a = bendAtStart:
-  /// the edge peels up), spread evenly mid-turn (an even roll over the top) and
-  /// gathered toward the hinge at the end (b = bendAtEnd: at 360°, a rounded
-  /// top with the rest hanging down the back). Short of a full turn, the
-  /// countercurl bends the far part of the page back the other way, more the
-  /// smaller the angle and the tighter the curl, up to a curl intensity of
-  /// countercurlCap squared. It
-  /// grows as the hinge side turns and is gone by the end, so the page goes
-  /// down onto the surface from the hinge out and the free edge lands last.
-  /// The page starts flat on the stack and ends flat on the surface: at 360°,
-  /// on the back of the stack where the original page lay.
+  /// peels up from its free edge, rolls over the hinge and lies down on the
+  /// surface. The hinge side lands at the end at 360° and sooner the smaller
+  /// the angle; the roll is tighter the higher the curl intensity, and m keeps
+  /// it from turning paper past the surface; a and b move the bend from the
+  /// free edge toward the hinge. Short of a full turn, the countercurl bends
+  /// the far part back, so the page lands from the hinge out, the free edge
+  /// last.
   ///
   /// With a finger start the turn runs on the modifier's clock τ in place of
   /// t, its roll and countercurl are taken at the modifier's curl share v, and
@@ -700,7 +1110,8 @@ class PageTurnPainter extends CustomPainter {
     final angle = completionAngle * math.pi / 180;
     final shortOfFullTurn = (2 * math.pi - angle) / math.pi;
     final finger = fingerStart == PageTurnInputs.standardFingerStart
-        ? (clock: t, curlShare: 1.0, arch: _noArch)
+        // No arch at the standard finger start.
+        ? (clock: t, curlShare: 1.0, arch: (double s) => 0.0)
         : fingerModifier(t: t, fingerStart: fingerStart, angle: angle);
     final clock = finger.clock;
     final rootCurl =
@@ -738,46 +1149,93 @@ class PageTurnPainter extends CustomPainter {
     return (y: y, z: z, directions: directions);
   }
 
-  /// No arch: the finger modifier's arch at the standard finger start.
-  static double _noArch(double s) => 0;
-
-  /// An image as it lies over the page, for its strips' slices: its length
-  /// along the page and width across it, in pixels, and whether its start is
-  /// at the hinge.
-  static ({ui.Image image, double length, double width, bool fromHinge})
-  _laidOver(
-    ui.Image image, {
-    required bool isVerticalAxis,
-    required bool fromHinge,
-  }) => (
-    image: image,
-    length: (isVerticalAxis ? image.height : image.width).toDouble(),
-    width: (isVerticalAxis ? image.width : image.height).toDouble(),
-    fromHinge: fromHinge,
-  );
-
-  /// Builds a rect with primary/secondary dimensions mapped to the appropriate axis.
-  static Rect _buildRect({
-    required double primaryPos,
-    required double secondaryPos,
-    required double primarySize,
-    required double secondarySize,
-    required bool isVerticalAxis,
-  }) {
-    return isVerticalAxis
-        ? Rect.fromLTWH(secondaryPos, primaryPos, secondarySize, primarySize)
-        : Rect.fromLTWH(primaryPos, secondaryPos, primarySize, secondarySize);
-  }
-
   @override
-  bool shouldRepaint(PageTurnPainter oldDelegate) {
-    return oldDelegate.progress != progress ||
-        oldDelegate.direction != direction ||
-        oldDelegate.edge != edge ||
-        oldDelegate.completionAngle != completionAngle ||
-        oldDelegate.fingerStart != fingerStart ||
-        oldDelegate.image != image ||
-        oldDelegate.backImage != backImage ||
-        oldDelegate.style != style;
+  bool shouldRepaint(PageTurnPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.direction != direction ||
+      oldDelegate.edge != edge ||
+      oldDelegate.completionAngle != completionAngle ||
+      oldDelegate.fingerStart != fingerStart ||
+      oldDelegate.image != image ||
+      oldDelegate.backImage != backImage ||
+      oldDelegate.style != style ||
+      oldDelegate.fingerAcross != fingerAcross ||
+      oldDelegate.leanAngle != leanAngle;
+}
+
+/// The latest answers of a calculation that is asked the same question again
+/// and again, by its inputs: up to [kept] of them, the least recently asked
+/// for given up first.
+final class _Answers<K, V> {
+  _Answers(this.kept);
+
+  /// How many answers are kept.
+  final int kept;
+
+  final _byInputs = <K, V>{};
+
+  /// The answer for [inputs]: the one kept, or else [work]'s, which is kept.
+  V of(K inputs, V Function() work) {
+    final known = _byInputs.remove(inputs);
+    if (known != null) return _byInputs[inputs] = known;
+    final answer = work();
+    if (_byInputs.length == kept) _byInputs.remove(_byInputs.keys.first);
+    return _byInputs[inputs] = answer;
   }
 }
+
+/// A flat piece of the page [PageTurnPainter] draws: a slice, or a part of
+/// one ([_SliceMesh.pieces]), by the [slice], its triangles among the mesh's
+/// from [from] up to [to], its [outline] as [_SliceMesh.pieces] gives it
+/// (null for a whole slice, whose corners are the mesh's), whether it is the
+/// slice's paper turned up onto the stack's top ([onTop]), and whether the
+/// camera sees its back ([seenBack]).
+typedef _Shown = ({
+  int slice,
+  int from,
+  int to,
+  Float64List? outline,
+  bool onTop,
+  bool seenBack,
+});
+
+/// What one frame of [PageTurnPainter] draws: the page as the camera sees it
+/// ([camera]), the side view's turns ([directions]), the slices they lay and
+/// their points and triangles ([mesh]), and the book under the page ([book]).
+final class _Frame {
+  _Frame(this.camera, this.slices, this.directions, this.mesh)
+    : book = _Book(camera.width);
+
+  final _Camera camera;
+  final LeanSlices slices;
+  final Float64List directions;
+  final _SliceMesh mesh;
+  final _Book book;
+
+  /// Which of the book's planes each point is outside and inside of
+  /// ([_Book.sides]), worked out once a slice the book can hide asks.
+  late final bookSides = Uint16List.fromList([
+    for (var k = 0; k < mesh.count; k++)
+      book.sides(mesh.x[k], mesh.y[k], mesh.z[k]),
+  ]);
+}
+
+/// Each point's shading on the front and the back ([darkness]) and its
+/// colour ([colours]), the colour of a shade ([shadeOf]) on a side with an
+/// image or without one ([plain]), and whether each side is dark enough to
+/// draw anywhere ([dark]).
+typedef _Shades = ({
+  List<Float64List> darkness,
+  List<Int32List> colours,
+  List<bool> dark,
+  int Function(double shade, {required bool plain}) shadeOf,
+});
+
+/// A side's image as laid over the page: its [shader], its [length] and
+/// [breadth] in pixels, and whether it starts at the hinge ([fromHinge]).
+typedef _Laid = ({
+  ImageShader shader,
+  double length,
+  double breadth,
+  bool fromHinge,
+});

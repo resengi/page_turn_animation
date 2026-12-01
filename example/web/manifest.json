@@ -1,0 +1,13 @@
+{
+  "name": "page_turn_animation demo",
+  "short_name": "Page turn",
+  "description": "Interactive demo of page_turn_animation: realistic page turns for Flutter.",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#3E2723",
+  "theme_color": "#3E2723",
+  "icons": [
+    { "src": "icons/favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icons/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

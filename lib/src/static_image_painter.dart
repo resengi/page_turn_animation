@@ -1,13 +1,10 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
-/// A simple custom painter that renders a [ui.Image] to fill the available space.
+/// Paints [image] stretched over the canvas: a captured page as a still layer
+/// under or over a [PageTurnAnimation].
 ///
-/// This is useful during page turn animation sequences when you need to display
-/// a captured image as a static layer beneath or above the animating page.
-///
-/// Example usage in an animation stack:
 /// ```dart
 /// Stack(
 ///   children: [
@@ -26,25 +23,15 @@ import 'package:flutter/material.dart';
 /// )
 /// ```
 class StaticImagePainter extends CustomPainter {
-  /// Creates a static image painter.
-  ///
-  /// The [image] parameter is the [ui.Image] to render.
-  StaticImagePainter({required this.image});
+  /// Creates a painter of [image].
+  const StaticImagePainter({required this.image});
 
-  /// The image to render.
-  ///
-  /// This image will be scaled to fill the entire paint area.
+  /// The image, stretched over the canvas. An empty canvas paints nothing.
   final ui.Image image;
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Validate inputs
-    if (size.width <= 0 ||
-        size.height <= 0 ||
-        image.width <= 0 ||
-        image.height <= 0) {
-      return;
-    }
+    if (size.isEmpty) return;
 
     final paint = Paint()
       ..isAntiAlias = true

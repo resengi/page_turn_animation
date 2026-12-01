@@ -1,18 +1,17 @@
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:page_turn_animation/src/page_turn_constants.dart';
 import 'package:page_turn_animation/src/page_turn_painter.dart';
 
-/// The example app's page: 968 by 464 logical pixels, drawn in 150 strips.
+import 'drawing_support.dart';
+
+/// A page 968 by 464 logical pixels, drawn in 150 strips.
 const pageLength = 968.0, pageWidth = 464.0, strips = 150;
 
 /// A page's strip ends as the painter draws them, seen from its camera
-/// ([PageTurnConstants.cameraDistance] page lengths up, over
-/// [PageTurnConstants.cameraAlong] of the page): how far along from the hinge
-/// and how far out from the page's middle, in logical pixels, and whether each
-/// end is painted (an end of a strip that is not left out behind the original
-/// page, by the painter's rule).
+/// ([seenAlong], [seenScale]): how far along from the hinge and how far out
+/// from the page's middle, in logical pixels, and whether each end is painted
+/// (one not left out behind the original page, by the painter's rule).
 ({List<double> along, List<double> out, List<bool> painted}) seen(
   double t,
   double angle,
@@ -26,23 +25,19 @@ const pageLength = 968.0, pageWidth = 464.0, strips = 150;
     fingerStart: fingerStart,
     strips: strips,
   );
-  const camera = PageTurnConstants.cameraDistance;
-  const over = PageTurnConstants.cameraAlong;
-  final scale = [for (final h in z) camera / (camera - h)];
   final along = [
-    for (var i = 0; i <= strips; i++)
-      (over + (y[i] - over) * scale[i]) * pageLength,
+    for (var i = 0; i <= strips; i++) seenAlong(y[i], z[i]) * pageLength,
   ];
   bool behind(int i) => z[i] <= 0 && along[i] > 0 && along[i] <= pageLength;
   final painted = List.filled(strips + 1, false);
   for (var i = 0; i < strips; i++) {
-    if (!(directions[i] > math.pi && (behind(i) || behind(i + 1)))) {
-      painted[i] = painted[i + 1] = true;
-    }
+    final back = directions[i] > math.pi;
+    painted[i] = painted[i] || !back || !behind(i);
+    painted[i + 1] = painted[i + 1] || !back || !behind(i + 1);
   }
   return (
     along: along,
-    out: [for (final s in scale) pageWidth / 2 * s],
+    out: [for (final h in z) pageWidth / 2 * seenScale(h)],
     painted: painted,
   );
 }
@@ -91,8 +86,8 @@ double moved(
 /// A drag that keeps the pressed spot under the finger, a pixel at a time
 /// until the spot reaches the hinge: how far the spot moves back out, away
 /// from the hinge, and the farthest any point moves per pixel of finger. The
-/// first [PageTurnConstants.dragLiftSpread] of a page, which the drag spreads
-/// out, is not followed pixel by pixel and is left out.
+/// first 3% of a page, over which the drag spreads the lift, is not followed
+/// pixel by pixel and is left out.
 ({double back, double perPixel}) dragged(
   double angle,
   double curl,
@@ -108,7 +103,7 @@ double moved(
 
   final along = [for (var j = 0; j <= grid; j++) spotAt(j / grid)];
   final start = along.first;
-  const spread = PageTurnConstants.dragLiftSpread * pageLength;
+  const spread = 0.03 * pageLength;
   var back = 0.0, hinge = grid, spreadEnd = 0;
   while (spreadEnd < grid && along[spreadEnd] > start - spread) {
     spreadEnd++;
