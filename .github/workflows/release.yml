@@ -74,12 +74,10 @@ jobs:
           echo "::notice::Versioning since $LAST_TAG"
 
       - name: Bump version (local files only — no git tag, no commit)
-        # For the 1.0.0 release only: before 1.0, Melos bumps a breaking change
-        # to the next minor (0.3.0). Remove the request once 1.0.0 is out.
         run: >-
           melos version --no-git-commit-version
           --diff="${{ steps.lasttag.outputs.tag }}..HEAD"
-          --manual-version=page_turn_animation:1.0.0 --yes
+          --yes
 
       - name: Capture version and detect changes
         id: capture
