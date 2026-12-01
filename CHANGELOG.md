@@ -1,3 +1,16 @@
+## 1.0.0
+
+> Note: This release has breaking changes.
+
+ - **BREAKING** **FEAT**: 1.0 with PageTurnView, drag to turn, any hinge and a book layout ([#12](https://github.com/resengi/page_turn_animation/issues/12)). ([f2a3306b](https://github.com/resengi/page_turn_animation/commit/f2a3306b31619b08afb80597958950b3e0d499f2))
+
+    PageTurnView is new: a drop-in view that turns its pages by drag, tap, keys or its controller, over any edge, as a single page or an open book.
+    
+    Breaking changes from 0.2.1:
+    - The deprecated PageTurnEdge.shadowGradientBegin and shadowGradientEnd are removed.
+    - A PageTurnStyle setting out of range now throws an ArgumentError in release builds too, where the style draws a turn. An infinite shadowBlurRadius is rejected.
+
+
 ## 0.2.1
 
  - **FIX**: minor animation timing adjustment and changing gifs to webps ([#11](https://github.com/resengi/page_turn_animation/issues/11)). ([2b0a2675](https://github.com/resengi/page_turn_animation/commit/2b0a267578ef1bc5ec381ae751489bf4a02ec063))
