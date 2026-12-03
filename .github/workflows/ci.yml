@@ -13,7 +13,7 @@ jobs:
     if: github.actor != 'resengi-release-bot[bot]'
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/flutter
       - run: flutter pub get
       - run: flutter analyze
@@ -24,7 +24,7 @@ jobs:
     if: github.actor != 'resengi-release-bot[bot]'
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/flutter
       - run: flutter pub get
       - run: flutter test
@@ -35,7 +35,7 @@ jobs:
     if: github.actor != 'resengi-release-bot[bot]'
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/flutter
         with:
           # The oldest Flutter pubspec.yaml's environment allows.
@@ -50,7 +50,7 @@ jobs:
     if: github.actor != 'resengi-release-bot[bot]'
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/flutter
       - run: flutter build web --wasm --no-web-resources-cdn
         working-directory: example
