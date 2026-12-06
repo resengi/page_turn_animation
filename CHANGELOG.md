@@ -1,3 +1,7 @@
+## 1.1.0
+
+ - **FEAT**: Allowing different page shapes and extended shadows ([#15](https://github.com/resengi/page_turn_animation/issues/15)). ([e03bf4e3](https://github.com/resengi/page_turn_animation/commit/e03bf4e31c65c3ab5370e26bc58a9c55ce531c6d))
+
 ## 1.0.0
 
 > Note: This release has breaking changes.

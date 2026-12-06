@@ -47,7 +47,7 @@ Add the package to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  page_turn_animation: ^1.0.0
+  page_turn_animation: ^1.1.0
 ```
 
 Then run:
