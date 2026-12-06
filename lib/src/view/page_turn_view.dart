@@ -205,12 +205,15 @@ class PageTurnController extends ChangeNotifier {
 /// [PageTurnController.nextPage] and [PageTurnController.previousPage] do.
 ///
 /// A turning sheet is drawn from pictures of its two sides, taken when the
-/// turn is first drawn and again when the view's size or the screen's pixel
-/// ratio changes, so moving content does not move on the turning sheet. A
+/// turn is first drawn and again when the view's size, the screen's pixel
+/// ratio or, where a picture holds plain paper, the [style]'s background
+/// colour changes, so moving content does not move on the turning sheet. A
 /// side that cannot be pictured, such as one holding a platform view on iOS
 /// or the web, has the failure reported once for the turn, and the turn runs
 /// undrawn. The sheet is drawn past the view's box: wrap the view in a
-/// [ClipRect] to keep it inside.
+/// [ClipRect] to keep it inside. Where a side is see-through, what lies
+/// behind the view shows through it, except through a turning sheet, which
+/// shows the sides beneath it.
 ///
 /// A setting that breaks its rule throws an [ArgumentError] naming it. Until
 /// the view builds without an error, it is under no controller and turns no
@@ -283,7 +286,14 @@ class PageTurnView extends StatefulWidget {
   /// Creates a view of [sheetCount] sheets, each side built when it is
   /// needed: [frontBuilder] builds a sheet's front, and [backBuilder] its
   /// back. A side a builder leaves null, and every back where [backBuilder] is
-  /// null, is plain paper in the [style]'s background colour.
+  /// null, is plain paper in the [style]'s background colour. Plain paper has
+  /// the outline of its sheet's other side: it is drawn wherever that side
+  /// paints, mirrored, and fills its box where that side is plain too or
+  /// holds a platform view, lying flat and turning alike. Each pictured side
+  /// supplies its own coverage, including the shadow while turning. A plain
+  /// side lying flat stops a touch anywhere in its box. While a plain side is
+  /// shown or turns, its sheet's other side is kept built for it, out of
+  /// sight as [preloadPages] keeps one.
   ///
   /// In the single layout a sheet's back is seen while the sheet turns. In
   /// the book, a turned sheet lies back up facing the next sheet's front
@@ -415,9 +425,9 @@ class PageTurnView extends StatefulWidget {
   /// though timers and streams carry on; a side a turn brings in on its sheet
   /// is pictured with its animations where they paused. Out of sight they
   /// also take no touches or keyboard focus. With 0, a side is built only
-  /// when shown or turned, and one a turn shows first is pictured as it first
-  /// paints, without content that arrives later. Must not be negative.
-  /// Defaults to 1.
+  /// when shown or turned, or when the plain side across its sheet is shown
+  /// or turned, and one a turn shows first is pictured as it first paints,
+  /// without content that arrives later. Must not be negative. Defaults to 1.
   final int preloadPages;
 
   /// How long a turn that runs on its own takes: all of it from the
@@ -1029,6 +1039,27 @@ class _PageTurnViewState extends State<PageTurnView>
       ...layout.sidesAt(_position),
       if (turn != null) ...layout.sidesOfTurn(turn.from, turn.to),
     }.where((side) => content.has(side, layout)).toSet();
+    // Each side's widget, built once: null for plain paper.
+    final widgets = <int, Widget?>{};
+    Widget? widgetOf(int side) =>
+        widgets.putIfAbsent(side, () => content.build(context, side, layout));
+    // The sides that lend an outline: a plain side is drawn in the outline
+    // of its sheet's other side, which is kept built for it, unless that side
+    // turns with it, as a sheet turning alone does. A turning side the
+    // content does not have, as a back in the single layout without a back
+    // builder, is plain paper too.
+    bool isPlainSide(int side) =>
+        !content.has(side, layout) || widgetOf(side) == null;
+    final lending = <int>{};
+    for (final side in {...shown, ?turn?.sheet.face, ?turn?.sheet.back}) {
+      final other = otherSideOf(side);
+      if (other != turn?.sheet.face &&
+          other != turn?.sheet.back &&
+          isPlainSide(side) &&
+          !isPlainSide(other)) {
+        lending.add(other);
+      }
+    }
     // The sides a turn to a position within preloadPages would show.
     final preloaded = <int>{};
     final reach = widget.preloadPages;
@@ -1039,9 +1070,11 @@ class _PageTurnViewState extends State<PageTurnView>
     ) {
       preloaded.addAll(layout.sidesOfTurn(_position, position));
     }
-    preloaded.removeWhere(
-      (side) => !content.has(side, layout) || shown.contains(side),
-    );
+    preloaded.removeWhere((side) {
+      return !content.has(side, layout) ||
+          shown.contains(side) ||
+          lending.contains(side);
+    });
     final firstShown = layout
         .sidesAt(_position)
         .firstWhere((side) => content.has(side, layout));
@@ -1068,6 +1101,7 @@ class _PageTurnViewState extends State<PageTurnView>
       child: _Sides(
         turn: turn,
         progress: _progress,
+        edge: _edge,
         style: widget.style,
         semantics: (
           index: content.itemOf(firstShown, layout),
@@ -1076,48 +1110,67 @@ class _PageTurnViewState extends State<PageTurnView>
           itemCount: content.itemCount(layout),
           toStart: toStart,
           toEnd: toEnd,
-          vertical: _edge.isVerticalAxis,
         ),
         describe: (side) => content.describe(side, layout),
         onLostSize: _onLostSize,
         children: [
           // Out of sight: the preloaded sides that are not shown.
-          for (final side in preloaded) _buildSide(side, offstage: true),
+          for (final side in preloaded)
+            _buildSide(side, widgetOf(side), offstage: true),
+          // Not shown themselves: the sides that lend their outline.
+          for (final side in lending)
+            _buildSide(side, widgetOf(side), lends: true),
           // The sides shown. Through a turn, those it turns are not drawn
           // where they lie: the sheet is drawn from their pictures.
-          for (final side in shown) _buildSide(side),
+          for (final side in shown)
+            _buildSide(
+              side,
+              widgetOf(side),
+              lent: lending.contains(otherSideOf(side)),
+            ),
         ],
       ),
     );
   }
 
-  /// The side [side], kept as the same element whether it is out of sight
-  /// ([offstage]), shown or turning, so it keeps its state from one to the
-  /// next.
-  Widget _buildSide(int side, {bool offstage = false}) {
+  /// The side [side], whose widget is [built]: null for plain paper. It is
+  /// kept as the same element whether it is out of sight ([offstage]), lends
+  /// its outline to the plain side across its sheet ([lends]), is shown or is
+  /// turning, so it keeps its state from one to the next. A plain side that
+  /// is [lent] an outline is left empty, and the outline drawn in its box.
+  Widget _buildSide(
+    int side,
+    Widget? built, {
+    bool offstage = false,
+    bool lends = false,
+    bool lent = false,
+  }) {
     final content = _content;
     final layout = widget.layout;
-    final built = content.build(context, side, layout);
     return _SideAt(
       key: ValueKey<Object>(content.keyOf(side, layout)),
       side: side,
       blank: built == null,
-      box: layout.boxOf(side, _edge),
+      lends: lends,
+      // An outline is drawn where the plain side lies.
+      box: layout.boxOf(lends ? otherSideOf(side) : side, _edge),
       child: Offstage(
         offstage: offstage,
         child: TickerMode(
-          enabled: !offstage,
+          enabled: !offstage && !lends,
           child: ExcludeFocus(
-            excluding: offstage,
+            excluding: offstage || lends,
             // The boundary keeps a side that lies flat from being repainted as
             // the sheet turns, and a side's own repaints from repainting the
             // others.
             child: RepaintBoundary(
               // While a sheet turns, no side takes touches: those it turns are
               // pictures, and it covers part of the others. A touch on a side
-              // stops at it, short of what lies behind the view.
+              // stops at it, short of what lies behind the view. A side that
+              // lends its outline takes none either, and stops those on the
+              // plain side, whose box it lies in.
               child: AbsorbPointer(
-                absorbing: _turn != null,
+                absorbing: _turn != null || lends,
                 // A side is an item of its own for a screen reader, at its
                 // index among the view's.
                 child: Semantics(
@@ -1126,7 +1179,9 @@ class _PageTurnViewState extends State<PageTurnView>
                     index: content.itemOf(side, layout),
                     child:
                         built ??
-                        ColoredBox(color: widget.style.backgroundColor),
+                        (lent
+                            ? const SizedBox.expand()
+                            : ColoredBox(color: widget.style.backgroundColor)),
                   ),
                 ),
               ),
@@ -1221,8 +1276,7 @@ class _Turn {
 /// What a screen reader is told of the view: the item [index] of
 /// [itemCount] first shown, the [page] shown among pages from 0 to
 /// [lastPage], and the scroll actions that turn toward the start of the
-/// view's axis ([toStart]) and toward its end ([toEnd]), down the view if
-/// [vertical] and across it if not.
+/// view's axis ([toStart]) and toward its end ([toEnd]).
 typedef _SidesSemantics = ({
   int index,
   int page,
@@ -1230,7 +1284,6 @@ typedef _SidesSemantics = ({
   int itemCount,
   VoidCallback? toStart,
   VoidCallback? toEnd,
-  bool vertical,
 });
 
 /// The view's sides, each in its box ([_SideAt]), and over them the sheet of
@@ -1239,6 +1292,7 @@ class _Sides extends MultiChildRenderObjectWidget {
   const _Sides({
     required this.turn,
     required this.progress,
+    required this.edge,
     required this.style,
     required this.semantics,
     required this.describe,
@@ -1252,6 +1306,9 @@ class _Sides extends MultiChildRenderObjectWidget {
   /// life of the view. The sheet is redrawn on each change of it.
   final Animation<double> progress;
 
+  /// The edge the view's sheets turn over.
+  final PageTurnEdge edge;
+
   final PageTurnStyle style;
 
   final _SidesSemantics semantics;
@@ -1263,9 +1320,13 @@ class _Sides extends MultiChildRenderObjectWidget {
   final VoidCallback onLostSize;
 
   @override
+  MultiChildRenderObjectElement createElement() => _SidesElement(this);
+
+  @override
   _RenderSides createRenderObject(BuildContext context) => _RenderSides(
     turn: turn,
     progress: progress,
+    edge: edge,
     style: style,
     semantics: semantics,
     describe: describe,
@@ -1278,6 +1339,7 @@ class _Sides extends MultiChildRenderObjectWidget {
     assert(identical(renderObject.progress, progress));
     renderObject
       ..turn = turn
+      ..edge = edge
       ..style = style
       ..semantics = semantics
       ..describe = describe
@@ -1286,12 +1348,27 @@ class _Sides extends MultiChildRenderObjectWidget {
   }
 }
 
-/// Has [_Sides] lay its child out as [side], in its [box] of the view: a
-/// [blank] one, plain paper, has no picture on the back of a turning sheet.
+class _SidesElement extends MultiChildRenderObjectElement {
+  _SidesElement(_Sides super.widget);
+
+  // A side that lends its outline is not on stage itself.
+  @override
+  void debugVisitOnstageChildren(ElementVisitor visitor) {
+    for (final child in children) {
+      if (!(child.widget as _SideAt).lends) visitor(child);
+    }
+  }
+}
+
+/// Has [_Sides] lay its child out as [side], in its [box] of the view. A
+/// [blank] one is plain paper. One that [lends] its outline is not drawn
+/// itself: its outline is, as the plain side across its sheet, in whose box
+/// it lies.
 class _SideAt extends ParentDataWidget<_SideParentData> {
   const _SideAt({
     required this.side,
     required this.blank,
+    required this.lends,
     required this.box,
     required super.child,
     super.key,
@@ -1299,6 +1376,7 @@ class _SideAt extends ParentDataWidget<_SideParentData> {
 
   final int side;
   final bool blank;
+  final bool lends;
   final PageTurnSideBox box;
 
   @override
@@ -1306,12 +1384,14 @@ class _SideAt extends ParentDataWidget<_SideParentData> {
     final parentData = renderObject.parentData! as _SideParentData;
     if (parentData.side == side &&
         parentData.blank == blank &&
+        parentData.lends == lends &&
         parentData.box == box) {
       return;
     }
     parentData
       ..side = side
       ..blank = blank
+      ..lends = lends
       ..box = box;
     renderObject.parent!.markNeedsLayout();
   }
@@ -1320,12 +1400,26 @@ class _SideAt extends ParentDataWidget<_SideParentData> {
   Type get debugTypicalAncestorWidgetClass => _Sides;
 }
 
-/// The side a child of [_Sides] is, whether it is blank, and the box it lies
-/// in: null until a [_SideAt] has said.
+/// The side a child of [_Sides] is, whether it is blank, whether it lends
+/// its outline, and the box it lies in: null until a [_SideAt] has said.
 class _SideParentData extends ContainerBoxParentData<RenderBox> {
   int? side;
   bool? blank;
+  bool? lends;
   PageTurnSideBox? box;
+}
+
+/// The layers an outline is painted with ([_RenderSides._paintOutline]),
+/// held from one paint to the next.
+class _OutlineLayers {
+  final colorFilter = LayerHandle<ColorFilterLayer>();
+  final transform = LayerHandle<TransformLayer>();
+
+  /// Lets go of both layers.
+  void release() {
+    colorFilter.layer = null;
+    transform.layer = null;
+  }
 }
 
 class _RenderSides extends RenderBox
@@ -1335,12 +1429,14 @@ class _RenderSides extends RenderBox
   _RenderSides({
     required _Turn? turn,
     required this.progress,
+    required PageTurnEdge edge,
     required PageTurnStyle style,
     required _SidesSemantics semantics,
     required this.describe,
     required this.onLostSize,
     required double devicePixelRatio,
   }) : _turn = turn,
+       _edge = edge,
        _style = style,
        _semantics = semantics,
        _devicePixelRatio = devicePixelRatio;
@@ -1361,10 +1457,24 @@ class _RenderSides extends RenderBox
     markNeedsPaint();
   }
 
+  /// The edge the view's sheets turn over: an outline is a side mirrored
+  /// over it, and a screen reader's scroll actions run across it.
+  PageTurnEdge _edge;
+
+  set edge(PageTurnEdge value) {
+    if (value == _edge) return;
+    _edge = value;
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
   PageTurnStyle _style;
 
   set style(PageTurnStyle value) {
     if (value == _style) return;
+    if (_picturesHoldPaper && value.backgroundColor != _style.backgroundColor) {
+      _dropPictures();
+    }
     _style = value;
     markNeedsPaint();
   }
@@ -1382,8 +1492,7 @@ class _RenderSides extends RenderBox
   @override
   void describeSemanticsConfiguration(SemanticsConfiguration config) {
     super.describeSemanticsConfiguration(config);
-    final (:index, :page, :lastPage, :itemCount, :toStart, :toEnd, :vertical) =
-        _semantics;
+    final (:index, :page, :lastPage, :itemCount, :toStart, :toEnd) = _semantics;
     config
       ..isSemanticBoundary = true
       ..scrollPosition = page.toDouble()
@@ -1391,7 +1500,7 @@ class _RenderSides extends RenderBox
       ..scrollExtentMax = lastPage.toDouble()
       ..scrollChildCount = itemCount
       ..scrollIndex = index;
-    if (vertical) {
+    if (_edge.isVerticalAxis) {
       if (toStart != null) config.onScrollUp = toStart;
       if (toEnd != null) config.onScrollDown = toEnd;
     } else {
@@ -1401,9 +1510,14 @@ class _RenderSides extends RenderBox
   }
 
   /// The pictures the turning sheet is drawn from, of its face and of its
-  /// back unless that is plain: taken together, at the view's size and the
+  /// back, but for a plain back of a sheet turning alone, which the painter
+  /// draws from the face's: taken together, at the view's size and the
   /// screen's pixel ratio, when the sheet is next painted without them.
   ui.Image? _facePicture, _backPicture;
+
+  /// Whether the pictures hold plain paper, as plain paper or an outline,
+  /// which is in the style's background colour.
+  bool _picturesHoldPaper = false;
 
   /// The screen's pixel ratio, at which the pictures are taken.
   double _devicePixelRatio;
@@ -1423,7 +1537,15 @@ class _RenderSides extends RenderBox
     _facePicture?.dispose();
     _backPicture?.dispose();
     _facePicture = _backPicture = null;
+    _picturesHoldPaper = false;
   }
+
+  /// The layers of the outlines last painted where their plain sides lie, by
+  /// the side lending each, for the next paint to reuse. A paint lets go of
+  /// those it does not paint again: of a side that has stopped lending its
+  /// outline or whose sheet turns, and of one taken out of the view, whose
+  /// removal lays the view out and so paints it.
+  var _outlines = <RenderBox, _OutlineLayers>{};
 
   @override
   void setupParentData(RenderBox child) {
@@ -1447,6 +1569,10 @@ class _RenderSides extends RenderBox
   @override
   void dispose() {
     _dropPictures();
+    for (final layers in _outlines.values) {
+      layers.release();
+    }
+    _outlines.clear();
     super.dispose();
   }
 
@@ -1508,41 +1634,64 @@ class _RenderSides extends RenderBox
       defaultHitTestChildren(result, position: position);
 
   // A side the turning sheet carries is not painted where it lies: the sheet
-  // is drawn from its picture.
+  // is drawn from its picture. Nor is one that lends its outline.
   @override
   bool paintsChild(RenderBox child) {
-    final side = (child.parentData! as _SideParentData).side;
+    final parentData = child.parentData! as _SideParentData;
     final sheet = _turn?.sheet;
-    return side != sheet?.face && side != sheet?.back;
+    return !parentData.lends! &&
+        parentData.side != sheet?.face &&
+        parentData.side != sheet?.back;
+  }
+
+  // A screen reader is told nothing of a side that lends its outline.
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    for (var side = firstChild; side != null; side = childAfter(side)) {
+      if (!(side.parentData! as _SideParentData).lends!) visitor(side);
+    }
   }
 
   @override
   void paint(PaintingContext context, Offset offset) {
     final turn = _turn;
+    final lastOutlines = _outlines;
+    _outlines = {};
     RenderBox? face, back;
     for (var side = firstChild; side != null; side = childAfter(side)) {
       final parentData = side.parentData! as _SideParentData;
-      if (parentData.side == turn?.sheet.face) {
+      if (parentData.lends!) {
+        // A side lending its outline to a turning side is pictured for it.
+        final other = otherSideOf(parentData.side!);
+        if (other != turn?.sheet.face && other != turn?.sheet.back) {
+          _paintOutline(
+            context,
+            side,
+            offset + parentData.offset,
+            layers: _outlines[side] =
+                lastOutlines.remove(side) ?? _OutlineLayers(),
+          );
+        }
+      } else if (parentData.side == turn?.sheet.face) {
         face = side;
       } else if (parentData.side == turn?.sheet.back) {
-        if (!parentData.blank!) back = side;
+        back = side;
       } else {
         context.paintChild(side, offset + parentData.offset);
       }
     }
+    for (final layers in lastOutlines.values) {
+      layers.release();
+    }
     if (turn == null) return;
     // A sheet with no size has nothing to draw.
     if (_pictureFailed || face!.size.isEmpty) return;
-    // The pictures are taken together, the back's only where it is not
-    // plain and the front's was taken.
     if (_facePicture == null) {
-      _facePicture = _pictureOf(context, face);
-      if (_facePicture != null && back != null) {
-        _backPicture = _pictureOf(context, back);
-      }
+      _takePictures(context, turn.sheet, face, back);
       if (_pictureFailed) return;
     }
     final facePicture = _facePicture!;
+    final plain = _isPlain(face);
     final sheet = turn.sheet;
     final drag = turn.drag;
     final origin = offset + (face.parentData! as _SideParentData).offset;
@@ -1551,7 +1700,7 @@ class _RenderSides extends RenderBox
       ..translate(origin.dx, origin.dy);
     PageTurnPainter(
       image: facePicture,
-      backImage: _backPicture,
+      backImage: _backPicture ?? (plain ? facePicture : null),
       progress: progress.value,
       direction: sheet.direction,
       edge: sheet.edge,
@@ -1564,20 +1713,123 @@ class _RenderSides extends RenderBox
     context.canvas.restore();
   }
 
-  /// A picture of [side], taken without drawing it in the view, or null where
-  /// it cannot be taken: then the failure is reported, and the sheet goes
-  /// undrawn for the rest of the turn.
-  ui.Image? _pictureOf(PaintingContext context, RenderBox side) {
-    final name = describe((side.parentData! as _SideParentData).side!);
+  /// Whether [side] is plain paper.
+  bool _isPlain(RenderBox side) => (side.parentData! as _SideParentData).blank!;
+
+  /// Takes the pictures [sheet] is drawn from as it turns, of [face], the box
+  /// of its face, and of its back, whose box is [back]: none where the content
+  /// does not have it, as in the single layout without a back builder.
+  void _takePictures(
+    PaintingContext context,
+    PageTurnSheet sheet,
+    RenderBox face,
+    RenderBox? back,
+  ) {
+    // The sides that are not plain, by side: what a plain side takes the
+    // outline of.
+    final pictured = {
+      for (var side = firstChild; side != null; side = childAfter(side))
+        if (!_isPlain(side)) (side.parentData! as _SideParentData).side!: side,
+    };
+    // A picture of the turning side [side], whose box is [box]: of the side
+    // itself, or where it is plain, of the outline of its sheet's other side,
+    // or of plain paper where that side is plain too.
+    ui.Image? pictureOf(int side, RenderBox? box) {
+      if (box != null && !_isPlain(box)) {
+        return _pictureOf(
+          context,
+          side,
+          box.size,
+          (context, offset) => context.paintChild(box, offset),
+        );
+      }
+      _picturesHoldPaper = true;
+      final other = pictured[otherSideOf(side)];
+      return other != null
+          ? _pictureOf(
+              context,
+              side,
+              other.size,
+              (context, offset) => _paintOutline(context, other, offset),
+            )
+          : _pictureOf(
+              context,
+              side,
+              face.size,
+              (context, offset) => _paintPaper(context, offset & face.size),
+            );
+    }
+
+    // The back's picture is taken only where the face's was. A plain back of
+    // a sheet turning alone takes the face's outline in the painter, and if
+    // the face is plain too, the face's picture of plain paper.
+    _facePicture = pictureOf(sheet.face, face);
+    final turnsAlone = otherSideOf(sheet.face) == sheet.back;
+    final backPlain = back == null || _isPlain(back);
+    if (_facePicture != null && !(turnsAlone && backPlain)) {
+      _backPicture = pictureOf(sheet.back, back);
+    }
+  }
+
+  /// Paints [rect] in plain paper.
+  void _paintPaper(PaintingContext context, Rect rect) =>
+      context.canvas.drawRect(rect, Paint()..color = _style.backgroundColor);
+
+  /// Paints the outline of [side] at [offset], as plain paper on the other
+  /// side of [side]'s sheet has it: [side] mirrored over the edge the sheets
+  /// turn over, in the colour of plain paper wherever it paints. A side that
+  /// holds a platform view, which cannot be drawn so, gives all of its box.
+  /// With [layers], the outline is painted with the layers they hold, which
+  /// then hold those it was painted with.
+  void _paintOutline(
+    PaintingContext context,
+    RenderBox side,
+    Offset offset, {
+    _OutlineLayers? layers,
+  }) {
+    final mirror = _edge.isVerticalAxis
+        ? (Matrix4.diagonal3Values(1, -1, 1)
+            ..setTranslationRaw(0, side.size.height, 0))
+        : (Matrix4.diagonal3Values(-1, 1, 1)
+            ..setTranslationRaw(side.size.width, 0, 0));
+    final layer = context.pushColorFilter(
+      offset,
+      ColorFilter.mode(_style.backgroundColor, BlendMode.srcIn),
+      (context, offset) {
+        final transform = context.pushTransform(
+          true,
+          offset,
+          mirror,
+          (context, offset) => context.paintChild(side, offset),
+          oldLayer: layers?.transform.layer,
+        );
+        layers?.transform.layer = transform;
+      },
+      oldLayer: layers?.colorFilter.layer,
+    );
+    layers?.colorFilter.layer = layer;
+    if (layer.supportsRasterization()) return;
+    layer.remove();
+    layers?.release();
+    _paintPaper(context, offset & side.size);
+  }
+
+  /// A picture, of [size], of what [paint] paints for the turning side
+  /// [side], taken without drawing it in the view, or null where it cannot be
+  /// taken: then the failure is reported, and the sheet goes undrawn for the
+  /// rest of the turn.
+  ui.Image? _pictureOf(
+    PaintingContext context,
+    int side,
+    Size size,
+    PaintingContextCallback paint,
+  ) {
+    final name = describe(side);
     // The picture is taken while the layer is in the layer tree: what
     // follows a layer link on the side is placed by it only while both are.
     final layer = OffsetLayer();
     try {
-      context.pushLayer(
-        layer,
-        (context, offset) => context.paintChild(side, offset),
-        Offset.zero,
-      );
+      context.pushLayer(layer, paint, Offset.zero);
       if (!layer.supportsRasterization()) {
         throw FlutterError(
           '${name[0].toUpperCase()}${name.substring(1)} of a PageTurnView '
@@ -1586,7 +1838,7 @@ class _RenderSides extends RenderBox
         );
       }
       return layer.toImageSync(
-        Offset.zero & side.size,
+        Offset.zero & size,
         pixelRatio: _devicePixelRatio,
       );
     } catch (error, stack) {

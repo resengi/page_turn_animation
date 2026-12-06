@@ -75,7 +75,7 @@ The view shows one page at a time. Drag a page toward its hinge to turn to the n
 
 ### Pages
 
-`itemBuilder` builds each page when it is needed: the pages shown, those being turned to, and those within `preloadPages` of the pages shown. While no page turns, a page is an ordinary live widget, so its buttons, text fields and scrolling work as usual, and a touch on a part of it where nothing takes one also reaches what lies behind the view.
+`itemBuilder` builds each page when it is needed: the pages shown, those being turned to, and those within `preloadPages` of the pages shown. One page at a time, a turn of several pages together also builds the last page it turns, out of sight: the plain paper on the turning back has its outline. While no page turns, a page is an ordinary live widget, so its buttons, text fields and scrolling work as usual, and a touch on a part of it where nothing takes one also reaches what lies behind the view.
 
 Left to itself, the view keeps one page on each side of the pages shown built, out of sight, or in the book layout one facing pair, so that a turn to them starts with their content ready. Out of sight, a page's animations are paused, and run on from where they would be once it is shown; timers and streams carry on. A page a turn brings in on its sheet is pictured with its animations where they paused. Out of sight, a page also takes no touches and no keyboard focus: a widget that asks for the focus as it is built there (`autofocus`) is not given it.
 
@@ -89,7 +89,7 @@ PageTurnView.builder(
 )
 ```
 
-With `preloadPages: 0` a page is built only when it is shown or turned to. One that a turn brings in on its sheet is then pictured as it first paints, without content that arrives later, such as an image still loading.
+With `preloadPages: 0` a page is built only when it is shown or turned to, or is the last page of a turn of several. One that a turn brings in on its sheet is then pictured as it first paints, without content that arrives later, such as an image still loading.
 
 For a few pages known up front, give the view a list of them, as you would a `PageView`:
 
@@ -123,9 +123,10 @@ PageTurnView.sheets(
 </table>
 
 - One sheet at a time, a sheet's back is seen as the sheet turns. In the book layout a turned sheet lies back up, facing the next sheet's front, so each side can hold a month, or each month can face a picture.
-- A side a builder gives null for, and every back where there is no `backBuilder`, is plain paper.
+- A side a builder gives null for, and every back where there is no `backBuilder`, is plain paper. Plain paper has the outline of its sheet's other side: it is drawn wherever that side paints, mirrored, so the back of a page with rounded corners has rounded corners too. Where that side is plain as well, or holds a platform view, plain paper fills its box. This holds lying flat and turning, several sheets together included.
 - The controller, `onPageChanged`, the turn callbacks, `maxTurnTo` and the position a screen reader is told count positions: the number of sheets turned. One sheet at a time, position k shows the front of sheet k. In the book layout, position k shows the back of sheet k − 1 facing the front of sheet k, so the first position shows the first front alone and the last position the last back alone, and `cover` does not apply. In the book layout a screen reader is told of each side as an item of its own.
-- `preloadPages` keeps the sides at the positions near the one shown built, and the sides a turn to one of them shows, a sheet's back among them.
+- Where a side is see-through, what lies behind the view shows through it, except while its sheet turns: then the sides beneath the turning sheet show through it. Give neighbouring sheets the same shape where that change should not show.
+- `preloadPages` keeps the sides at the positions near the one shown built, and the sides a turn to one of them shows, a sheet's back among them. While a plain side is shown or turning, its sheet's other side is kept built too, out of sight, whatever `preloadPages` is.
 
 ### Turning Pages from Code
 
@@ -440,8 +441,8 @@ A turn that runs on its own takes `duration`, 650 milliseconds unless you set it
 
 ### A Turning Page
 
-- While a page turns it is drawn from a picture of it, and of the page on its back, taken when the turn is first drawn and again when the view's size or the screen's pixel ratio changes, so content that moves, such as a video or a running animation, does not move on the turning page. A back of plain paper needs no picture.
-- The picture is taken at the screen's pixel ratio, so a view shown larger than its own size, as when zoomed in or scaled up by a `FittedBox`, turns a softer page than the one at rest. A picture is held only while the page turns and freed when the turn ends: about a screenful of pixels, 4 bytes each, for a view that fills the screen (about 10 MB on a 1080 × 2400 phone), twice that one page at a time for a sheet with a back of its own, whose back is pictured too, and more for a view larger than the screen.
+- While a page turns it is drawn from a picture of it, and of the page on its back, taken when the turn is first drawn and again when the view's size, the screen's pixel ratio or, where a picture holds plain paper, the `backgroundColor` changes, so content that moves, such as a video or a running animation, does not move on the turning page. The plain back of a page turning alone needs no picture.
+- The picture is taken at the screen's pixel ratio, so a view shown larger than its own size, as when zoomed in or scaled up by a `FittedBox`, turns a softer page than the one at rest. A picture is held only while the page turns and freed when the turn ends.
 - The picture is of the page's own box: what a page paints outside it, such as a shadow, is not on the turning page.
 - A page that cannot be made into a picture, such as one that holds a platform view Flutter draws as a layer of its own (a `PlatformViewLayer`), as on iOS and the web, has the failure reported once for the turn, naming the page (for a platform view, a `FlutterError` saying so), and the turn runs undrawn, the pages on its sheet out of sight until it ends.
 - The turning page is drawn past the view's bounds: past the hinge and past its sides, further where it leans, and a little past its free edge ([how far](#basic-animation-stack-pattern)). Wrap the view in a `ClipRect` to keep the page inside.
@@ -608,7 +609,7 @@ Short of 360, the part nearest the hinge lands first and the far part of the pag
 
 ### The Back of the Page
 
-The `backImage` parameter puts an image on the back of the page. It shows wherever the page's back faces the viewer as it turns, stretched over the page like the front image, with the shading over it. It reads correctly once the page has turned 180°, lying beside the stack, on every edge: in a book, for instance, the back of a right-hand page is the left-hand page that follows. In either direction it is the back of the page that turns: a backward turn starts where the forward turn ends, so at a completion angle of 180 with the page lying beside the stack, its back showing. Without a `backImage`, the back is the plain `backgroundColor`.
+The `backImage` parameter puts an image on the back of the page. It shows wherever the page's back faces the viewer as it turns, stretched over the page like the front image, with the shading over it. It reads correctly once the page has turned 180°, lying beside the stack, on every edge: in a book, for instance, the back of a right-hand page is the left-hand page that follows. In either direction it is the back of the page that turns: a backward turn starts where the forward turn ends, so at a completion angle of 180 with the page lying beside the stack, its back showing. Each image supplies the coverage of the side it paints, including that side's shadow. For a sheet with the same shape on both sides, supply matching alpha coverage mirrored over the hinge. Without a `backImage`, the back is the plain `backgroundColor`, in the outline of the front image; its colour's alpha also controls its opacity.
 
 ```dart
 PageTurnAnimation(
@@ -759,6 +760,7 @@ PageTurnAnimation(
 | `shadowColor` | `Color` | `Colors.black` | Color of the page's shadow and shading; its alpha is not used |
 | `shadowOpacity` | `double` | `0.9` | How dark the shadow and shading are, from 0 (off) to 1 (the darkest: `shadowColor` at 60% opacity) |
 | `shadowBlurRadius` | `double` | `20.0` | How soft the shadow is, in logical pixels: the blur radius of the shadow under the page (finite, at least 0) |
+| `shadowBeyondPage` | `bool` | `false` | Whether the shadow may fall up to a page length past the page's sides and far end |
 | `lampDistanceFromPage` | `double` | `2.0` | How far above the hinge the lamp is, in page lengths (finite, more than 1) |
 | `segments` | `int` | `100` | How many strips the curl is drawn in: more is smoother, fewer is faster (at least 1) |
 | `curlIntensity` | `double` | `1.0` | How tightly the page rolls (finite, more than 0) |
@@ -769,10 +771,10 @@ A setting outside its range throws an `ArgumentError` where the style draws a tu
 
 The shadows are drawn as from a lamp along the hinge, `lampDistanceFromPage` page lengths above it; a page length is the page's length from the hinge to its free edge.
 
-- **The page's shadow** falls on the content beneath the page and on the surface the page lands on beyond the hinge (see [Choosing Where the Page Lands](#choosing-where-the-page-lands)): the page cast down by the lamp, in one darkness, blurred by `shadowBlurRadius` like a `BoxShadow`. It stays within the page's own area, and beyond the hinge within a page length of it.
-- **Shading**: paper turned away from the lamp is drawn darker than flat paper.
+- **The page's shadow** falls on the content beneath the page and on the surface the page lands on beyond the hinge (see [Choosing Where the Page Lands](#choosing-where-the-page-lands)): the paper cast down by the lamp, in one darkness where the paper is opaque, blurred by `shadowBlurRadius` like a `BoxShadow`. Each part of the page casts the coverage of its side facing the lamp, as the lamp sees the paper: where that side paints nothing, as outside rounded corners or in a hole, it contributes no shadow, and partly see-through paper contributes a lighter shadow. Blur softens the resulting coverage, and may spread it beyond its sharp outline. Paper lying on a receiving surface casts no shadow on itself. By default, the shadow stays within the page's own area, and beyond the hinge within a page length of it. With `shadowBeyondPage: true` it may also fall up to a page length past the sides of both and past the far end of the page's own area, as a shadow does on the table a page lies on: there it is drawn over what was painted before the page's widget and under what is painted after it, and a clip around the widget cuts it.
+- **Shading**: paper turned away from the lamp is drawn darker than flat paper. Shading changes the colour of the paper without increasing its opacity.
 
-Both are drawn in `shadowColor`, whose alpha is not used: the page's shadow at 60% of `shadowOpacity`, and the shading at no more than that. A nearer lamp throws the shadow further out. `shadowOpacity: 0` turns the shadows off, and they are then not worked out at all.
+Both are drawn in `shadowColor`, whose alpha is not used: the shadow of opaque paper at 60% of `shadowOpacity`, and the shading at no more than that. A nearer lamp throws the shadow further out. `shadowOpacity: 0` turns the shadows off, and they are then not worked out at all.
 
 ```dart
 PageTurnStyle(

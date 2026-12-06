@@ -483,6 +483,60 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('a turning sheet\'s plain paper, in an outline or filling '
+        'its box, is redrawn in a background colour the view is given', (
+      tester,
+    ) async {
+      // A sheet whose front is plain, and whose back is a block to the right
+      // of its centre, which gives the front its outline, or is plain too.
+      Widget? plain(BuildContext context, int index) => null;
+      Widget block(BuildContext context, int index) => const Align(
+        alignment: Alignment(0.6, 0),
+        child: SizedBox(
+          width: 120,
+          height: 80,
+          child: ColoredBox(color: Color(0xFF203050)),
+        ),
+      );
+      for (final back in [block, plain]) {
+        Widget sheets(PageTurnController controller, Color paper) =>
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: PageTurnView.sheets(
+                sheetCount: 2,
+                frontBuilder: plain,
+                backBuilder: back,
+                controller: controller,
+                duration: const Duration(milliseconds: 400),
+                curve: Curves.linear,
+                style: PageTurnStyle(backgroundColor: paper),
+              ),
+            );
+        // The view 160 milliseconds into its turn on, in [paper] from 80
+        // milliseconds into it, and in [from] until then.
+        Future<Uint8List> turning(Color paper, {required Color from}) async {
+          final controller = controllerOn();
+          final key = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(key: key, child: sheets(controller, from)),
+          );
+          controller.nextPage();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 80));
+          await tester.pumpWidget(
+            RepaintBoundary(key: key, child: sheets(controller, paper)),
+          );
+          await tester.pump(const Duration(milliseconds: 80));
+          return pixelsOf(tester, key);
+        }
+
+        const blue = Color(0xFF80A0C0), red = Color(0xFFC04040);
+        final recoloured = await turning(red, from: blue);
+        expect(recoloured, isNot(equals(await turning(blue, from: blue))));
+        expect(recoloured, equals(await turning(red, from: red)));
+      }
+    });
+
     testWidgets('what is around the view is not repainted as its pages '
         'turn', (tester) async {
       final painted = <int>[];

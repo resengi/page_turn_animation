@@ -35,10 +35,23 @@ class _BookViewerState extends State<BookViewer> {
   /// above the page, or plain paper.
   bool _backs = false;
 
+  /// Whether the Book tab's sheets have plain backs, chosen above the pages:
+  /// each page then lies on a sheet's front, and the side facing it is plain
+  /// paper.
+  bool _plainBacks = false;
+
+  /// The shape the pages are cut to, chosen above the pages.
+  _PageShape _shape = _PageShape.rectangle;
+
   /// Whether a drag started near a page's free edge holds the free edge,
   /// chosen above the pages: within 30% of the page from it, the edge
   /// catches up with the finger.
   bool _holdEdge = false;
+
+  /// Whether a turning page's shadow may fall beyond the page's own area,
+  /// chosen above the pages: on the desk beside the page and past its far
+  /// end.
+  bool _shadowBeyond = false;
 
   /// How the reader's drag turns the pages.
   PageTurnDrag get _drag =>
@@ -47,6 +60,18 @@ class _BookViewerState extends State<BookViewer> {
   /// The edge the pages turn over: on the Book tab, the spine of a book read
   /// left to right.
   PageTurnEdge get _edge => widget.book ? PageTurnEdge.left : _hinge;
+
+  /// The package's standard style, with plain paper paper-coloured and the
+  /// shadow as chosen above the pages.
+  PageTurnStyle get _plainPaperStyle => PageTurnStyle(
+    backgroundColor: _Palette.reverse,
+    shadowBeyondPage: _shadowBeyond,
+  );
+
+  /// How many places the reader can rest at: one for each page, and in a
+  /// book of sheets with plain backs one more, with every sheet turned.
+  int get _places =>
+      widget.book && _plainBacks ? _pages.length + 1 : _pages.length;
 
   @override
   void dispose() {
@@ -60,34 +85,60 @@ class _BookViewerState extends State<BookViewer> {
     final pages = TapToTurn(
       controller: _controller,
       edge: _edge,
-      child: widget.book
-          ? PageTurnView.builder(
-              controller: _controller,
-              edge: _edge,
-              drag: _drag,
-              layout: const PageTurnLayout.book(cover: true),
-              itemCount: _pages.length,
-              // A page is half as wide, and a left-hand page has the spine
-              // at its right.
-              itemBuilder: (context, index) =>
-                  _PageCard(_pages[index], width: 320, spine: index.isOdd),
-            )
-          // One sheet at a time: a page on each sheet's front, and on its
-          // back a widget of this app's or plain paper.
-          : PageTurnView.sheets(
-              controller: _controller,
-              edge: _edge,
-              drag: _drag,
-              // The package's standard style, with plain paper
-              // paper-coloured.
-              style: const PageTurnStyle(backgroundColor: _Palette.reverse),
-              sheetCount: _pages.length,
-              frontBuilder: (context, index) =>
-                  _PageCard(_pages[index], width: 560, spine: false),
-              backBuilder: _backs
-                  ? (context, index) => _SheetBack(_pages[index])
-                  : null,
-            ),
+      child: switch ((widget.book, _plainBacks)) {
+        // An open book with a page on every side of its sheets.
+        (true, false) => PageTurnView.builder(
+          controller: _controller,
+          edge: _edge,
+          drag: _drag,
+          style: PageTurnStyle(shadowBeyondPage: _shadowBeyond),
+          layout: const PageTurnLayout.book(cover: true),
+          itemCount: _pages.length,
+          // A page is half as wide, and a left-hand page has the spine at
+          // its right: there its sheet's hinge is.
+          itemBuilder: (context, index) => _Shaped(
+            _shape,
+            hinge: index.isOdd ? _across(_edge) : _edge,
+            child: _PageCard(_pages[index], width: 320, spine: index.isOdd),
+          ),
+        ),
+        // An open book with a page on each sheet's front and plain backs.
+        (true, true) => PageTurnView.sheets(
+          controller: _controller,
+          edge: _edge,
+          drag: _drag,
+          style: _plainPaperStyle,
+          layout: const PageTurnLayout.book(),
+          sheetCount: _pages.length,
+          frontBuilder: (context, index) => _Shaped(
+            _shape,
+            hinge: _edge,
+            child: _PageCard(_pages[index], width: 320, spine: false),
+          ),
+        ),
+        // One sheet at a time: a page on each sheet's front, and on its
+        // back a widget of this app's or plain paper. A back is seen turned
+        // over, with its sheet's hinge on its other side.
+        (false, _) => PageTurnView.sheets(
+          controller: _controller,
+          edge: _edge,
+          drag: _drag,
+          style: _plainPaperStyle,
+          sheetCount: _pages.length,
+          frontBuilder: (context, index) => _Shaped(
+            _shape,
+            hinge: _edge,
+            child: _PageCard(_pages[index], width: 560, spine: false),
+          ),
+          backBuilder: _backs
+              ? (context, index) => _Shaped(
+                  _shape,
+                  hinge: _across(_edge),
+                  child: _SheetBack(_pages[index]),
+                )
+              : null,
+        ),
+      },
     );
     // The single page is a sheet of paper's shape, as large as fits; the
     // book's two pages take the whole space.
@@ -172,7 +223,34 @@ class _BookViewerState extends State<BookViewer> {
                 alignment: WrapAlignment.center,
                 spacing: 16,
                 children: [
-                  if (!widget.book)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Page shape', style: small),
+                      const SizedBox(width: 12),
+                      DropdownButton<_PageShape>(
+                        value: _shape,
+                        dropdownColor: _Palette.bar,
+                        style: small?.copyWith(color: _Palette.light),
+                        iconEnabledColor: _Palette.muted,
+                        items: [
+                          for (final shape in _PageShape.values)
+                            DropdownMenuItem(
+                              value: shape,
+                              child: Text(shape.label),
+                            ),
+                        ],
+                        onChanged: (shape) => setState(() => _shape = shape!),
+                      ),
+                    ],
+                  ),
+                  if (widget.book)
+                    _Toggle(
+                      'Plain backs',
+                      value: _plainBacks,
+                      onChanged: (plain) => setState(() => _plainBacks = plain),
+                    )
+                  else
                     _Toggle(
                       'Backs of their own',
                       value: _backs,
@@ -182,6 +260,12 @@ class _BookViewerState extends State<BookViewer> {
                     'Hold the edge',
                     value: _holdEdge,
                     onChanged: (hold) => setState(() => _holdEdge = hold),
+                  ),
+                  _Toggle(
+                    'Shadow beyond the page',
+                    value: _shadowBeyond,
+                    onChanged: (beyond) =>
+                        setState(() => _shadowBeyond = beyond),
                   ),
                 ],
               ),
@@ -223,7 +307,7 @@ class _BookViewerState extends State<BookViewer> {
                   ),
                   Expanded(
                     child: Text(
-                      '${page + 1} / ${_pages.length}',
+                      '${page + 1} / $_places',
                       style: small,
                       textAlign: TextAlign.center,
                     ),
@@ -243,6 +327,129 @@ class _BookViewerState extends State<BookViewer> {
       ],
     );
   }
+}
+
+// =============================================================================
+// Page shapes
+// =============================================================================
+
+/// The shape a page is cut to, chosen above the pages. The package has no
+/// setting for a page's shape: a page's paper is wherever its widget paints.
+enum _PageShape {
+  rectangle('Rectangle'),
+  rounded('Rounded corners'),
+  cutCorners('Cut corners'),
+  tab('Index tab'),
+  holes('Punched holes'),
+  oval('Oval');
+
+  const _PageShape(this.label);
+
+  final String label;
+}
+
+/// The edge across the page from [edge].
+PageTurnEdge _across(PageTurnEdge edge) => switch (edge) {
+  PageTurnEdge.left => PageTurnEdge.right,
+  PageTurnEdge.right => PageTurnEdge.left,
+  PageTurnEdge.top => PageTurnEdge.bottom,
+  PageTurnEdge.bottom => PageTurnEdge.top,
+};
+
+/// [child] cut to the [shape], as a side of a sheet whose hinge is on the
+/// side's [hinge] edge: punched holes run along the hinge, and cut corners
+/// and an index tab are on the edge across from it.
+class _Shaped extends StatelessWidget {
+  const _Shaped(this.shape, {required this.hinge, required this.child});
+
+  final _PageShape shape;
+  final PageTurnEdge hinge;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => switch (shape) {
+    _PageShape.rectangle => child,
+    // A card smaller than the page's box, which paints a shadow of its own
+    // in the margin around it.
+    _ => ClipPath(clipper: _ShapeClipper(shape, hinge), child: child),
+  };
+}
+
+/// Cuts a page to a [shape] laid out from its sheet's [hinge].
+class _ShapeClipper extends CustomClipper<Path> {
+  const _ShapeClipper(this.shape, this.hinge);
+
+  final _PageShape shape;
+  final PageTurnEdge hinge;
+
+  @override
+  Path getClip(Size size) {
+    final box = Offset.zero & size;
+    final vertical = hinge == PageTurnEdge.top || hinge == PageTurnEdge.bottom;
+    // The page's length from the hinge, and its width along the hinge.
+    final (length, width) = vertical
+        ? (size.height, size.width)
+        : (size.width, size.height);
+    // The point [along] the page from the hinge and [across] it.
+    Offset at(double along, double across) => switch (hinge) {
+      PageTurnEdge.left => Offset(along, across),
+      PageTurnEdge.right => Offset(size.width - along, across),
+      PageTurnEdge.top => Offset(across, along),
+      PageTurnEdge.bottom => Offset(across, size.height - along),
+    };
+    final unit = size.shortestSide;
+    switch (shape) {
+      case _PageShape.rectangle:
+        return Path()..addRect(box);
+      case _PageShape.rounded:
+        return Path()..addRRect(
+          RRect.fromRectAndRadius(box, Radius.circular(unit * 0.08)),
+        );
+      case _PageShape.cutCorners:
+        final cut = unit * 0.16;
+        return Path()..addPolygon([
+          at(0, 0),
+          at(length - cut, 0),
+          at(length, cut),
+          at(length, width - cut),
+          at(length - cut, width),
+          at(0, width),
+        ], true);
+      case _PageShape.tab:
+        final depth = length * 0.07;
+        return Path()
+          ..addRect(Rect.fromPoints(at(0, 0), at(length - depth, width)))
+          ..addRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromPoints(
+                at(length - 2 * depth, width * 0.12),
+                at(length, width * 0.38),
+              ),
+              Radius.circular(depth / 2),
+            ),
+          );
+      case _PageShape.holes:
+        final radius = unit * 0.028;
+        final path = Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRect(box);
+        for (final across in const [0.2, 0.5, 0.8]) {
+          path.addOval(
+            Rect.fromCircle(
+              center: at(radius * 2.6, width * across),
+              radius: radius,
+            ),
+          );
+        }
+        return path;
+      case _PageShape.oval:
+        return Path()..addOval(box);
+    }
+  }
+
+  @override
+  bool shouldReclip(_ShapeClipper oldClipper) =>
+      oldClipper.shape != shape || oldClipper.hinge != hinge;
 }
 
 // =============================================================================

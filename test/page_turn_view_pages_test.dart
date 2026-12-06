@@ -582,24 +582,24 @@ void main() {
       await tester.pumpWidget(
         view(
           controller: controller,
-          itemBuilder: (context, index) => _Looping(index),
+          itemBuilder: (context, index) => Looping(index),
         ),
       );
       await tester.pump(const Duration(milliseconds: 250));
-      expect(_looped(0), 'Page 0 at 0.25');
-      expect(_looped(1), 'Page 1 at 0.00');
+      expect(looped(0), 'Page 0 at 0.25');
+      expect(looped(1), 'Page 1 at 0.00');
 
       controller.jumpToPage(1);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(_looped(1), 'Page 1 at 0.35');
-      expect(_looped(0), 'Page 0 at 0.25');
+      expect(looped(1), 'Page 1 at 0.35');
+      expect(looped(0), 'Page 0 at 0.25');
 
       await tester.pump(const Duration(milliseconds: 200));
       controller.jumpToPage(0);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(_looped(0), 'Page 0 at 0.65');
+      expect(looped(0), 'Page 0 at 0.65');
     });
 
     testWidgets('ask for no frames while out of sight, with the page shown '
@@ -607,7 +607,7 @@ void main() {
       await tester.pumpWidget(
         view(
           itemBuilder: (context, index) =>
-              index == 1 ? _Looping(index) : Text('Page $index'),
+              index == 1 ? Looping(index) : Text('Page $index'),
         ),
       );
       await tester.pump(const Duration(milliseconds: 100));
@@ -803,48 +803,3 @@ void main() {
     });
   });
 }
-
-/// A page that loops an animation over a second, saying how far through it
-/// is.
-class _Looping extends StatefulWidget {
-  const _Looping(this.index);
-
-  final int index;
-
-  @override
-  State<_Looping> createState() => _LoopingState();
-}
-
-class _LoopingState extends State<_Looping>
-    with SingleTickerProviderStateMixin {
-  late final _loop = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 1),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    _loop.repeat();
-  }
-
-  @override
-  void dispose() {
-    _loop.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _loop,
-    builder: (context, _) =>
-        Text('Page ${widget.index} at ${_loop.value.toStringAsFixed(2)}'),
-  );
-}
-
-/// What [_Looping] page [index] says, shown or out of sight.
-String? _looped(int index) => find
-    .textContaining('Page $index at', skipOffstage: false)
-    .evaluate()
-    .map((element) => (element.widget as Text).data)
-    .singleOrNull;

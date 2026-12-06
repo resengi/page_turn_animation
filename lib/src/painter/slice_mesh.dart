@@ -34,15 +34,12 @@ class _SliceMesh {
   /// laid out once for the turn.
   static final _layouts = _Answers<(Object, double), _MeshLayout>(8);
 
-  /// Lays the points out on the flat page, with each slice's corners, its
-  /// bands' outlines and its triangles.
+  /// Lays the points out on the flat page, with each slice's corners and its
+  /// triangles.
   void _layOut() {
     final n = slices.n;
     corners = _Ints();
     cornerFirst = Int32List(n + 1);
-    outlines = _Ints();
-    outlineFirst = _Ints()..add(0);
-    bandFirst = Int32List(n + 1);
     triangles = _Ints();
     triangleFirst = Int32List(n + 1);
     // The lines bounding a slice with width, where they cross the page.
@@ -63,15 +60,17 @@ class _SliceMesh {
     edgeFirst = count;
 
     // While a slice is laid: its lines in order, each with its first and last
-    // point, and the page's corners on its outline and on its band's.
+    // point, the page's corners on its outline and on its band's, and its
+    // band's outline, as its points in order round it (the way the flat
+    // page's corners run).
     final lines = <(_Crossing, int, int)>[];
     final beyond = <int>[], before = <int>[], band = <int>[];
+    final outline = <int>[];
     final furthest = _pageCorners
         .map((corner) => corner.place)
         .reduce(math.max);
     for (var i = 0; i < n; i++) {
       cornerFirst[i] = corners.length;
-      bandFirst[i] = outlineFirst.length - 1;
       triangleFirst[i] = triangles.length;
       _home = -1 - i;
       final first = crossings[i];
@@ -107,33 +106,27 @@ class _SliceMesh {
       final bandsLaid = next == null ? lines.length : lines.length - 1;
       for (var b = 0; b < bandsLaid; b++) {
         final (line, start, end) = lines[b];
-        final outlineStart = outlines.length;
+        outline.clear();
         for (var k = start; k <= end; k++) {
-          outlines.add(k);
+          outline.add(k);
         }
         if (b + 1 == lines.length) {
-          _round(line.round1, line.round0, beyond);
+          _round(line.round1, line.round0, outline, beyond);
         } else {
           final (nextLine, nextStart, nextEnd) = lines[b + 1];
           final bandLine = b + 1 < bandsLaid;
-          _round(line.round1, nextLine.round1, beyond);
+          _round(line.round1, nextLine.round1, outline, beyond);
           if (bandLine && atCorner(nextLine.round1)) beyond.add(nextEnd);
           for (var k = nextEnd; k >= nextStart; k--) {
-            outlines.add(k);
+            outline.add(k);
           }
           band.clear();
           if (bandLine && atCorner(nextLine.round0)) band.add(nextStart);
-          _round(nextLine.round0, line.round0, band);
+          _round(nextLine.round0, line.round0, outline, band);
           before.insertAll(0, band);
         }
-        outlineFirst.add(outlines.length);
         final along = b + 1 == lines.length ? line : lines[b + 1].$1;
-        _across(
-          outlineStart,
-          outlines.length,
-          line.dirA + along.dirA,
-          line.dirS + along.dirS,
-        );
+        _across(outline, line.dirA + along.dirA, line.dirS + along.dirS);
       }
       final (_, start, end) = lines.first;
       corners.add(start);
@@ -147,7 +140,6 @@ class _SliceMesh {
       before.forEach(corners.add);
     }
     cornerFirst[n] = corners.length;
-    bandFirst[n] = outlineFirst.length - 1;
     triangleFirst[n] = triangles.length;
   }
 
@@ -163,9 +155,6 @@ class _SliceMesh {
     edgeFirst: edgeFirst,
     corners: corners,
     cornerFirst: cornerFirst,
-    outlines: outlines,
-    outlineFirst: outlineFirst,
-    bandFirst: bandFirst,
     triangles: triangles,
     triangleFirst: triangleFirst,
   );
@@ -182,9 +171,6 @@ class _SliceMesh {
     edgeFirst = layout.edgeFirst;
     corners = layout.corners;
     cornerFirst = layout.cornerFirst;
-    outlines = layout.outlines;
-    outlineFirst = layout.outlineFirst;
-    bandFirst = layout.bandFirst;
     triangles = layout.triangles;
     triangleFirst = layout.triangleFirst;
   }
@@ -360,6 +346,8 @@ class _SliceMesh {
       }
     }
     firsts[n] = cut.length;
+    _lyingTriangles = triangles;
+    _lyingTriangleFirst = triangleFirst;
     triangles = cut;
     triangleFirst = firsts;
     return onTopFirst;
@@ -581,8 +569,9 @@ class _SliceMesh {
   /// Where each point of the layout lies as the side view's turns lay it,
   /// across, along and up: where it lies ([x], [y] and [z]), but for the
   /// points turned up onto the stack's top ([_turnUp]), which lie where they
-  /// were turned up from. The points the cut along the top adds are in no
-  /// band's outline or slice's corners, so these do not hold them.
+  /// were turned up from. The points the cut along the top adds are in none
+  /// of the triangles the layout lays ([lyingTriangles]), so these do not
+  /// hold them.
   Float64List get lyingX => _lyingX ?? x;
   Float64List get lyingY => _lyingY ?? y;
   Float64List get lyingZ => _lyingZ ?? z;
@@ -610,24 +599,18 @@ class _SliceMesh {
   late final _Ints corners;
   late final Int32List cornerFirst;
 
-  /// Each band's outline, as its points in order round it (the way the flat
-  /// page's corners run): band b's from outlineFirst[b] up to
-  /// outlineFirst[b + 1]. Slice i's bands are from bandFirst[i] up to
-  /// bandFirst[i + 1], none for a slice that holds no paper or has no width.
-  late final _Ints outlines, outlineFirst;
-  late final Int32List bandFirst;
-
-  /// Band [b]'s outline.
-  Int32List outline(int b) => Int32List.sublistView(
-    outlines.list,
-    outlineFirst[b],
-    outlineFirst[b + 1],
-  );
-
   /// Each slice's triangles, as their corners' points three at a time: slice
   /// i's from triangleFirst[i] up to triangleFirst[i + 1].
   late _Ints triangles;
   late Int32List triangleFirst;
+
+  /// Each slice's triangles as the layout lays them ([triangles] and
+  /// [triangleFirst] before [_turnUp] cuts them along the stack's top), for
+  /// the shadows: their points are among those [lyingX] holds.
+  _Ints get lyingTriangles => _lyingTriangles ?? triangles;
+  Int32List get lyingTriangleFirst => _lyingTriangleFirst ?? triangleFirst;
+  _Ints? _lyingTriangles;
+  Int32List? _lyingTriangleFirst;
 
   /// The two flat pieces of each slice with paper turned up onto the stack's
   /// top ([_turnUp]): its paper at or above the top and its paper on the top,
@@ -827,16 +810,21 @@ class _SliceMesh {
     );
   }
 
-  /// Adds to the outline of the band being laid the page's edge
+  /// Adds to the [outline] of the band being laid the page's edge
   /// counterclockwise from [from] to [to] of the way round it ([_roundOf]),
   /// not counting either end: the page's corners between, also added to
   /// [pageCorners], and points between them no more than [_pointSpacing] apart.
-  void _round(double from, double to, List<int> pageCorners) {
+  void _round(
+    double from,
+    double to,
+    List<int> outline,
+    List<int> pageCorners,
+  ) {
     final end = to < from ? to + 4 : to;
     var at = from;
     void through(double round, {required bool corner}) {
       final (pointA, pointS) = _onEdge(round);
-      outlines.add(count);
+      outline.add(count);
       if (corner) pageCorners.add(count);
       _add(pointA, pointS);
     }
@@ -854,16 +842,15 @@ class _SliceMesh {
     }
   }
 
-  /// Lays the convex outline of the band being laid, [outlines] from [from]
-  /// up to [to], in triangles across it one after another along ([alongA],
-  /// [alongS]): from its first point that way, each adds the next point
-  /// along on one side or the other, whichever is nearer.
-  void _across(int from, int to, double alongA, double alongS) {
-    final points = to - from;
+  /// Lays the convex [outline] of the band being laid in triangles across it
+  /// one after another along ([alongA], [alongS]): from its first point that
+  /// way, each adds the next point along on one side or the other, whichever
+  /// is nearer.
+  void _across(List<int> outline, double alongA, double alongS) {
+    final points = outline.length;
     if (points < 3) return;
-    final outline = outlines.list;
     double along(int k) {
-      final p = outline[from + k];
+      final p = outline[k];
       return a[p] * alongA + s[p] * alongS;
     }
 
@@ -882,9 +869,9 @@ class _SliceMesh {
       final added = takeLeft ? nextLeft : nextRight;
       if (left != right) {
         triangles
-          ..add(outline[from + left])
-          ..add(outline[from + right])
-          ..add(outline[from + added]);
+          ..add(outline[left])
+          ..add(outline[right])
+          ..add(outline[added]);
       }
       if (takeLeft) {
         left = nextLeft;
@@ -913,9 +900,8 @@ final class _Ints {
 /// ([_SliceMesh._layOut]): where each is across ([a]) and along ([s]) and
 /// what it is of ([homes]), the first [count] of them; where each slice
 /// line's points start ([lineFirst]) and the points off the lines
-/// ([edgeFirst]); and each slice's corners ([corners], [cornerFirst]), its
-/// bands' outlines ([outlines], [outlineFirst], [bandFirst]) and its triangles
-/// ([triangles], [triangleFirst]).
+/// ([edgeFirst]); and each slice's corners ([corners], [cornerFirst]) and
+/// its triangles ([triangles], [triangleFirst]).
 typedef _MeshLayout = ({
   Float64List a,
   Float64List s,
@@ -925,9 +911,6 @@ typedef _MeshLayout = ({
   int edgeFirst,
   _Ints corners,
   Int32List cornerFirst,
-  _Ints outlines,
-  _Ints outlineFirst,
-  Int32List bandFirst,
   _Ints triangles,
   Int32List triangleFirst,
 });

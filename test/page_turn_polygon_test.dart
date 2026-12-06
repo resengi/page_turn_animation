@@ -6,16 +6,16 @@ void main() {
     test('cuts a polygon across a plane into its part inside and its part '
         'outside, meeting where its edges cross the plane, each corner '
         'there carrying its flat point and darkness', () {
-      // A unit square on paper, as dark as it is far across, cut where it
-      // is half way across.
-      final square = _onPaper([
+      // A unit square, as dark as it is far across, cut where it is half way
+      // across.
+      final square = _polygon([
         (0.0, 0.0, 0.0),
         (1.0, 0.0, 0.0),
         (1.0, 1.0, 0.0),
         (0.0, 1.0, 0.0),
       ]);
-      final inside = PageTurnPolygon(PageTurnPolygon.onPaper);
-      final outside = PageTurnPolygon(PageTurnPolygon.onPaper);
+      final inside = PageTurnPolygon();
+      final outside = PageTurnPolygon();
       square.cut((1, 0, 0, -0.5), inside, outside);
       expect(_cornersOf(inside), [
         (0.5, 0.0, 0.0, 0.5, 0.0, 0.5),
@@ -32,13 +32,13 @@ void main() {
     });
 
     test('puts a corner on the plane in both parts', () {
-      final triangle = _inSpace([
+      final triangle = _polygon([
         (0.0, 1.0, 0.0),
         (1.0, -1.0, 0.0),
         (-1.0, -1.0, 0.0),
       ]);
-      final inside = PageTurnPolygon(PageTurnPolygon.inSpace);
-      final outside = PageTurnPolygon(PageTurnPolygon.inSpace);
+      final inside = PageTurnPolygon();
+      final outside = PageTurnPolygon();
       triangle.cut((1, 0, 0, 0), inside, outside);
       expect(_pointsOf(inside), [
         (0.0, 1.0, 0.0),
@@ -57,9 +57,9 @@ void main() {
       'wholly in that side\'s part, and one lying in the plane inside it',
       () {
         final corners = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)];
-        final triangle = _inSpace(corners);
-        final inside = PageTurnPolygon(PageTurnPolygon.inSpace);
-        final outside = PageTurnPolygon(PageTurnPolygon.inSpace);
+        final triangle = _polygon(corners);
+        final inside = PageTurnPolygon();
+        final outside = PageTurnPolygon();
         for (final (plane, inPart, outPart) in [
           ((1.0, 0.0, 0.0, 0.0), corners, <(double, double, double)>[]),
           ((-1.0, 0.0, 0.0, 0.0), <(double, double, double)>[], corners),
@@ -94,37 +94,36 @@ void main() {
       }
 
       expect(from(p, q), isNot(from(q, p)));
-      final one = _inSpace([p, q, (0.9, 0.9, 0.0)]);
-      final other = _inSpace([q, p, (0.0, 0.0, 0.0)]);
-      final inside = PageTurnPolygon(PageTurnPolygon.inSpace);
-      final otherInside = PageTurnPolygon(PageTurnPolygon.inSpace);
+      final one = _polygon([p, q, (0.9, 0.9, 0.0)]);
+      final other = _polygon([q, p, (0.0, 0.0, 0.0)]);
+      final inside = PageTurnPolygon();
+      final otherInside = PageTurnPolygon();
       one.cut(plane, inside);
       other.cut(plane, otherInside);
       expect(_pointsOf(otherInside), contains(_pointsOf(inside).first));
     });
 
     test('starts each part without the corners it had before', () {
-      final triangle = _inSpace([
+      final triangle = _polygon([
         (0.0, 0.0, 0.0),
         (1.0, 0.0, 0.0),
         (0.0, 1.0, 0.0),
       ]);
-      final inside = _inSpace([(5.0, 5.0, 5.0)]);
-      final outside = _inSpace([(6.0, 6.0, 6.0)]);
+      final inside = _polygon([(5.0, 5.0, 5.0)]);
+      final outside = _polygon([(6.0, 6.0, 6.0)]);
       triangle.cut((1, 0, 0, 0), inside, outside);
       expect(inside.length, 3);
       expect(outside.length, 0);
     });
 
     test('adds a polygon\'s middle as the mean of its corners', () {
-      final square = _onPaper([
+      final square = _polygon([
         (0.0, 0.0, 0.0),
         (1.0, 0.0, 0.0),
         (1.0, 1.0, 0.0),
         (0.0, 1.0, 0.0),
       ]);
-      final middle = PageTurnPolygon(PageTurnPolygon.onPaper)
-        ..addMiddle(square);
+      final middle = PageTurnPolygon()..addMiddle(square);
       expect(_cornersOf(middle), [(0.5, 0.5, 0.0, 0.5, 0.5, 0.5)]);
     });
   });
@@ -136,21 +135,12 @@ double _over(
   (double, double, double) point,
 ) => plane.$1 * point.$1 + plane.$2 * point.$2 + plane.$3 * point.$3 + plane.$4;
 
-/// A polygon in space with [corners].
-PageTurnPolygon _inSpace(List<(double, double, double)> corners) {
-  final polygon = PageTurnPolygon(PageTurnPolygon.inSpace);
+/// A polygon with [corners], each its own flat point (a = x, s = y) and as
+/// dark as it is far across (d = x).
+PageTurnPolygon _polygon(List<(double, double, double)> corners) {
+  final polygon = PageTurnPolygon();
   for (final (x, y, z) in corners) {
-    polygon.add(x, y, z);
-  }
-  return polygon;
-}
-
-/// A polygon on paper with [corners], each its own flat point (a = x,
-/// s = y) and as dark as it is far across (d = x).
-PageTurnPolygon _onPaper(List<(double, double, double)> corners) {
-  final polygon = PageTurnPolygon(PageTurnPolygon.onPaper);
-  for (final (x, y, z) in corners) {
-    polygon.addOnPaper(x, y, z, x, y, x);
+    polygon.add(x, y, z, x, y, x);
   }
   return polygon;
 }

@@ -68,9 +68,13 @@ class PageTurnAnimation extends StatelessWidget {
   /// image and reads correctly once the page has turned 180°, lying beside
   /// the stack: in a book, for instance, the back of a right-hand page is the
   /// next left-hand page. In either [direction], it is the back of the page
-  /// that turns.
+  /// that turns. Each image supplies the coverage of the side it paints,
+  /// including the shadow of that side. For a sheet with the same shape on
+  /// both sides, use images with matching alpha coverage mirrored over the
+  /// hinge.
   ///
-  /// When null, the back is the plain [PageTurnStyle.backgroundColor].
+  /// When null, the back is the plain [PageTurnStyle.backgroundColor] in the
+  /// outline of the front image: see-through where that image is.
   /// {@endtemplate}
   final ui.Image? backImage;
 

@@ -29,13 +29,16 @@ class PageTurnStyle {
     this.shadowColor = const Color(0xFF000000),
     this.shadowOpacity = 0.9,
     this.shadowBlurRadius = 20.0,
+    this.shadowBeyondPage = false,
     this.lampDistanceFromPage = 2.0,
     this.segments = 100,
     this.curlIntensity = 1.0,
   });
 
   /// The color of the turning page's back, seen wherever the back faces the
-  /// viewer, when there is no back image (`PageTurnAnimation.backImage`).
+  /// viewer, when there is no back image (`PageTurnAnimation.backImage`). The
+  /// back has the front image's outline: it is see-through where that image
+  /// is. Its opacity also determines how much of the light that side stops.
   ///
   /// Defaults to opaque white, `Color(0xFFFFFFFF)`.
   final Color backgroundColor;
@@ -48,9 +51,10 @@ class PageTurnStyle {
 
   /// How dark the page's shadow and shading are, from 0.0 (none) to 1.0
   /// (the darkest) inclusive. The page's shadow on the surfaces under it is
-  /// [shadowColor] at 60% of this opacity throughout, and its shading is
-  /// never darker than [shadowColor] at 60% of it. At 0 the shadows are not
-  /// worked out at all.
+  /// [shadowColor] at 60% of this opacity where opaque paper casts it, and
+  /// lighter where the side of the page facing the lamp is partly
+  /// see-through; its shading is never darker than [shadowColor] at 60% of
+  /// it. At 0 the shadows are not worked out at all.
   ///
   /// Defaults to 0.9.
   final double shadowOpacity;
@@ -61,6 +65,16 @@ class PageTurnStyle {
   ///
   /// Defaults to 20.0.
   final double shadowBlurRadius;
+
+  /// Whether the page's shadow may fall outside the page's own area and the
+  /// area the page lands on beyond the hinge: up to a page length past the
+  /// sides of both and, on the content beneath the page, past the page's far
+  /// end. There it is drawn over what was painted before the page's widget and
+  /// under what is painted after it, and a clip around the widget cuts it. If
+  /// false, the shadow stays within those two areas.
+  ///
+  /// Defaults to false.
+  final bool shadowBeyondPage;
 
   /// How far the lamp is above the hinge, in page lengths (the page's length
   /// from the hinge to its free edge). It must be more than 1, above the
@@ -102,6 +116,7 @@ class PageTurnStyle {
     Color? shadowColor,
     double? shadowOpacity,
     double? shadowBlurRadius,
+    bool? shadowBeyondPage,
     double? lampDistanceFromPage,
     int? segments,
     double? curlIntensity,
@@ -111,6 +126,7 @@ class PageTurnStyle {
       shadowColor: shadowColor ?? this.shadowColor,
       shadowOpacity: shadowOpacity ?? this.shadowOpacity,
       shadowBlurRadius: shadowBlurRadius ?? this.shadowBlurRadius,
+      shadowBeyondPage: shadowBeyondPage ?? this.shadowBeyondPage,
       lampDistanceFromPage: lampDistanceFromPage ?? this.lampDistanceFromPage,
       segments: segments ?? this.segments,
       curlIntensity: curlIntensity ?? this.curlIntensity,
@@ -128,6 +144,7 @@ class PageTurnStyle {
         other.shadowColor == shadowColor &&
         other.shadowOpacity == shadowOpacity &&
         other.shadowBlurRadius == shadowBlurRadius &&
+        other.shadowBeyondPage == shadowBeyondPage &&
         other.lampDistanceFromPage == lampDistanceFromPage &&
         other.segments == segments &&
         other.curlIntensity == curlIntensity;
@@ -140,6 +157,7 @@ class PageTurnStyle {
       shadowColor,
       shadowOpacity,
       shadowBlurRadius,
+      shadowBeyondPage,
       lampDistanceFromPage,
       segments,
       curlIntensity,
@@ -153,6 +171,7 @@ class PageTurnStyle {
         'shadowColor: $shadowColor, '
         'shadowOpacity: $shadowOpacity, '
         'shadowBlurRadius: $shadowBlurRadius, '
+        'shadowBeyondPage: $shadowBeyondPage, '
         'lampDistanceFromPage: $lampDistanceFromPage, '
         'segments: $segments, '
         'curlIntensity: $curlIntensity)';

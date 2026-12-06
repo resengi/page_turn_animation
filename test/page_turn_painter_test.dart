@@ -419,8 +419,8 @@ void main() {
     test('paints a page with more vertices than one draw takes', () {
       // A page 40 page lengths along the hinge, leaned, in 200 strips: a
       // side's run of slices has more vertices than one draw's 16-bit
-      // indices reach, so it is drawn in several draws, each index checked to
-      // fit.
+      // indices reach, and so has its shadow on the stack, so each is drawn
+      // in several draws, each index checked to fit.
       final recorder = ui.PictureRecorder();
       expect(
         () => PageTurnPainter(
@@ -573,6 +573,29 @@ void main() {
             reason: '$background, turned $angle°, lean $leanAngle',
           );
         }
+      }
+    });
+
+    test('shading a translucent plain reverse preserves its opacity like '
+        'an image of the same colour', () async {
+      const page = Size(300, 200);
+      final front = await plainImage(Colors.white);
+      addTearDown(front.dispose);
+      for (final colour in const [Color(0x80406080), Color(0x00000000)]) {
+        final back = await plainImage(colour);
+        addTearDown(back.dispose);
+        PageTurnPainter painter(ui.Image? backImage) => PageTurnPainter(
+          image: front,
+          backImage: backImage,
+          progress: 0.62,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.left,
+          completionAngle: 180,
+          style: PageTurnStyle(backgroundColor: colour, shadowBlurRadius: 0),
+        );
+        final plain = await Drawn.of(painter(null), page);
+        final explicit = await Drawn.of(painter(back), page);
+        expect(plain.pixelsUnlike(explicit, within: 2), 0, reason: '$colour');
       }
     });
 
@@ -762,6 +785,67 @@ void main() {
                 top: top,
                 reason: '${edge.name} ${direction.name}',
               );
+            }
+          }
+        },
+      );
+
+      test(
+        'at the end of a 180° turn, without a back image, the plain reverse '
+        'lies beside the stack in the front image\'s outline: see-through '
+        'where the front is, on every edge and in either direction',
+        () async {
+          // The front's top right quarter is see-through. Turned over the
+          // hinge it lies across the hinge from where it was: at the top
+          // left over a left or right hinge, at the bottom right over a top
+          // or bottom one.
+          final front = await _quartered(80, 50, const [
+            Colors.red,
+            Color(0x00000000),
+            Colors.blue,
+            Colors.cyan,
+          ]);
+          addTearDown(front.dispose);
+          const ends = [
+            (PageTurnDirection.forward, 1.0),
+            (PageTurnDirection.backward, 0.0),
+          ];
+          for (final edge in PageTurnEdge.values) {
+            // Beside the stack, past the hinge.
+            final (left, top, seeThrough) = switch (edge) {
+              PageTurnEdge.left => (-page.width, 0.0, 0),
+              PageTurnEdge.right => (page.width, 0.0, 0),
+              PageTurnEdge.top => (0.0, -page.height, 3),
+              PageTurnEdge.bottom => (0.0, page.height, 3),
+            };
+            for (final (direction, progress) in ends) {
+              final drawn = await Drawn.of(
+                PageTurnPainter(
+                  image: front,
+                  progress: progress,
+                  direction: direction,
+                  edge: edge,
+                  style: const PageTurnStyle(
+                    shadowOpacity: 0,
+                    segments: 150,
+                    backgroundColor: Colors.amber,
+                  ),
+                  completionAngle: 180,
+                ),
+                page,
+              );
+              for (final (k, x, y) in const [
+                (0, 0.25, 0.25),
+                (1, 0.75, 0.25),
+                (2, 0.25, 0.75),
+                (3, 0.75, 0.75),
+              ]) {
+                expect(
+                  drawn.at(left + x * page.width, top + y * page.height),
+                  k == seeThrough ? isNull : isSameColorAs(Colors.amber),
+                  reason: '${edge.name} ${direction.name}, quarter $k',
+                );
+              }
             }
           }
         },

@@ -38,12 +38,12 @@ void main() {
         0x20000003,
         0x20000004,
       ]);
-      triangles.addPoints(0, 2, 3, later, null);
+      triangles.addPoints(0, 2, 3, later, spots);
       expect(triangles.vertexCount, 3);
       expect(triangles.cornersDrawn, [
         (0.0, 0.0, 0x20000001, 0.0, 0.0),
-        (10.0, 10.0, 0x20000003, 0.0, 0.0),
-        (0.0, 10.0, 0x20000004, 0.0, 0.0),
+        (10.0, 10.0, 0x20000003, 1.0, 1.0),
+        (0.0, 10.0, 0x20000004, 0.0, 1.0),
       ]);
     });
 
@@ -80,9 +80,10 @@ void main() {
         0x4000FF00,
         0x40FF0000,
       ]);
+      final spots = Float32List(8);
       triangles
-        ..addPoints(0, 1, 2, colours, null)
-        ..addPoints(0, 1, 3, colours, null);
+        ..addPoints(0, 1, 2, colours, spots)
+        ..addPoints(0, 1, 3, colours, spots);
       expect(
         [for (final (_, _, colour, _, _) in triangles.cornersDrawn) colour],
         [

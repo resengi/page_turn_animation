@@ -531,3 +531,47 @@ Widget viewInList(
     ),
   );
 }
+
+/// A page that loops an animation over a second, saying how far through it
+/// is.
+class Looping extends StatefulWidget {
+  const Looping(this.index, {super.key});
+
+  final int index;
+
+  @override
+  State<Looping> createState() => _LoopingState();
+}
+
+class _LoopingState extends State<Looping> with SingleTickerProviderStateMixin {
+  late final _loop = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 1),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _loop.repeat();
+  }
+
+  @override
+  void dispose() {
+    _loop.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _loop,
+    builder: (context, _) =>
+        Text('Page ${widget.index} at ${_loop.value.toStringAsFixed(2)}'),
+  );
+}
+
+/// What [Looping] page [index] says, shown or out of sight.
+String? looped(int index) => find
+    .textContaining('Page $index at', skipOffstage: false)
+    .evaluate()
+    .map((element) => (element.widget as Text).data)
+    .singleOrNull;

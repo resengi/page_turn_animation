@@ -261,12 +261,15 @@ abstract final class PageTurnConstants {
 
   /// How far along each surface from the hinge the page's shadow falls, in
   /// page lengths: over the page's own place on the stack, and as far beyond
-  /// the hinge on the surface the page lands on.
+  /// the hinge on the surface the page lands on. With
+  /// `PageTurnStyle.shadowBeyondPage` it falls as far again past the sides of
+  /// both and the far end of the page's place on the stack.
   static const double shadowReach = 1;
 
-  /// How dark the page's shadow on the surfaces under it is, as a share of the
-  /// style's shadow opacity: one darkness for all of it, between a lamp's
-  /// darker shadow under low paper and lighter one under high paper.
+  /// How dark the shadow opaque paper casts on the surfaces under the page is,
+  /// as a share of the style's shadow opacity: one darkness whatever the
+  /// paper's height, between a lamp's darker shadow under low paper and
+  /// lighter one under high paper.
   static const double surfaceShadowStrength = 0.6;
 
   /// How far above a surface, in page lengths, paper must be to cast its
