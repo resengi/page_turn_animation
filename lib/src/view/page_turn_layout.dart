@@ -112,6 +112,10 @@ typedef PageTurnSheet = ({
   double completionAngle,
 });
 
+/// The other side of the sheet that [side] is on, as
+/// [PageTurnLayoutSheets] numbers the sides.
+int otherSideOf(int side) => side ^ 1;
+
 /// The geometry of a view's sheets in a [PageTurnLayout].
 ///
 /// A position is the number of sheets turned. A side is numbered by its

@@ -29,10 +29,10 @@ import 'page_turn_inputs.dart';
 import 'page_turn_lean.dart';
 import 'page_turn_style.dart';
 
-part 'painter/slice_mesh.dart';
-part 'painter/triangles.dart';
 part 'painter/book.dart';
 part 'painter/camera.dart';
+part 'painter/slice_mesh.dart';
+part 'painter/triangles.dart';
 
 /// Custom painter that renders the page turn animation.
 ///
@@ -55,12 +55,15 @@ part 'painter/camera.dart';
 ///    ([_Book]), each triangle with its side's image ([backImage] on the
 ///    back, or the plain [PageTurnStyle.backgroundColor]) and its shading
 ///    over it together, so paper in front is never darkened by the shading
-///    of paper behind it. No paper is clipped on the canvas: triangles are
-///    cut along the cuts and the book's edges, still meeting their
-///    neighbours at shared corners.
+///    of paper behind it. Where an image is see-through the page has no paper
+///    and nothing is drawn: not the shading and not, on a back without an
+///    image, the plain colour, which takes the front image's outline. No paper
+///    is clipped on the canvas: triangles are cut along the cuts and the book's
+///    edges, still meeting their neighbours at shared corners.
 /// 4. The shadow and shading come from a lamp along the hinge
 ///    ([PageTurnLamp]): the page's shadow on the surfaces under it
-///    ([_paintSurfaceShadow]), and its shading by how much less each point
+///    ([_paintSurfaceShadow]), cast by the coverage of the side of the
+///    paper facing the lamp, and its shading by how much less each point
 ///    faces the lamp than flat paper ([LeanSlices.normalAt]), both in
 ///    [PageTurnStyle.shadowColor] at a share of [PageTurnStyle.shadowOpacity].
 ///    At an opacity of 0 neither is worked out.
@@ -136,12 +139,12 @@ class PageTurnPainter extends CustomPainter {
     // off, none of it is worked out.
     final shading = style.shadowOpacity > 0;
     final lamp = PageTurnLamp(height: style.lampDistanceFromPage);
+    final laid = _laidImages(frame.camera);
     if (shading) {
       _paintSurfaceShadow(canvas, frame.mesh, frame.camera, lamp);
     }
     final shades = _shades(frame.mesh, lamp, shading: shading);
 
-    final laid = _laidImages(frame.camera);
     _drawPieces(canvas, frame, shown, drawn, cutCorners, shades, laid);
     for (final (:shader, length: _, breadth: _, fromHinge: _) in laid) {
       shader.dispose();
@@ -290,10 +293,11 @@ class PageTurnPainter extends CustomPainter {
       final alpha = (shade * 255).round() & 0xFF;
       final colour = alpha << 24 | shadowRgb;
       if (!plain) return colour;
+      final background = style.backgroundColor;
       return plainShades[alpha] ??= Color.alphaBlend(
         Color(colour),
-        style.backgroundColor,
-      ).toARGB32();
+        background.withValues(alpha: 1),
+      ).withValues(alpha: background.a).toARGB32();
     }
 
     if (shading) {
@@ -364,7 +368,8 @@ class PageTurnPainter extends CustomPainter {
   /// few draws as its vertices fit in ([PageTurnTriangles.maxVertices]): each
   /// triangle with the image [laid] over it and, where that side of the page
   /// is dark enough to draw anywhere, its shading ([shades]) over the image
-  /// (without an image, the shaded plain colour). The triangles the book
+  /// where the image has paper (a back without an image: its plain colour,
+  /// shaded, where the front's image has paper). The triangles the book
   /// hides part of are cut as [_Book] says, those with corners the book cuts
   /// ([cutCorners]) take the corners it puts on their edges, and each part of
   /// a piece of a slice cut in two is cut down to the piece's side of each
@@ -394,7 +399,11 @@ class PageTurnPainter extends CustomPainter {
     }
 
     late final frontSpots = spotsIn(0);
-    late final backSpots = backImage == null ? null : spotsIn(1);
+    late final backSpots = spotsIn(1);
+    // The plain colour at every point, for a back without an image that is
+    // not shaded.
+    late final plainColours = Int32List(count)
+      ..fillRange(0, count, shadeOf(0, plain: true));
 
     final batch = PageTurnTriangles(
       seenX,
@@ -405,11 +414,10 @@ class PageTurnPainter extends CustomPainter {
     // Working space for the triangles cut ([PageTurnPolygon.cut]): a
     // triangle, its outline with the corners the book puts on its edges, the
     // parts kept, and a part fanned from its middle.
-    final triangle = PageTurnPolygon(PageTurnPolygon.onPaper);
-    final outline = PageTurnPolygon(PageTurnPolygon.onPaper);
-    final keptA = PageTurnPolygon(PageTurnPolygon.onPaper),
-        keptB = PageTurnPolygon(PageTurnPolygon.onPaper);
-    final fan = PageTurnPolygon(PageTurnPolygon.onPaper);
+    final triangle = PageTurnPolygon();
+    final outline = PageTurnPolygon();
+    final keptA = PageTurnPolygon(), keptB = PageTurnPolygon();
+    final fan = PageTurnPolygon();
     for (var d = 0; d < drawn.length; d++) {
       final (:piece, :cuts) = drawn[d];
       final (:slice, :from, :to, :seenBack, outline: _, onTop: _) =
@@ -417,27 +425,33 @@ class PageTurnPainter extends CustomPainter {
       final side = seenBack ? 1 : 0;
       final plain = seenBack && backImage == null;
       final shaded = dark[side];
-      final spots = seenBack ? backSpots : frontSpots;
-      final sideColours = shaded ? colours[side] : null;
+      // A back without an image is cut from the front's: plain paper wherever
+      // the front's image has paper.
+      final cutFrom = laid[plain ? 0 : side];
+      final spots = seenBack && !plain ? backSpots : frontSpots;
+      final sideColours = shaded
+          ? colours[side]
+          : plain
+          ? plainColours
+          : null;
 
       // Draws the triangles added so far, all seen from this side. The
       // picture recorded keeps what it draws from, so the vertices and, once
       // every slice is drawn, the shaders are released here.
       void draw() {
         if (batch.isEmpty) return;
-        final vertices = batch.vertices(spotted: !plain, coloured: shaded);
+        final vertices = batch.vertices(coloured: sideColours != null);
         canvas.drawVertices(
           vertices,
-          // The shading's colours over the image; without an image, the
-          // colours alone.
-          !shaded
-              ? BlendMode.srcOver
-              : plain
-              ? BlendMode.dst
-              : BlendMode.dstOver,
+          // Where the image has paper: a back without an image in its plain
+          // colours, any other side as its image with the shading's colours
+          // over it, if it has any.
           plain
-              ? (Paint()..color = style.backgroundColor)
-              : (Paint()..shader = laid[side].shader),
+              ? BlendMode.dstIn
+              : shaded
+              ? BlendMode.dstATop
+              : BlendMode.srcOver,
+          Paint()..shader = cutFrom.shader,
         );
         vertices.dispose();
         batch.clear();
@@ -446,21 +460,22 @@ class PageTurnPainter extends CustomPainter {
       // Adds [polygon] as seen, fanned from its first corner.
       void addPolygon(PageTurnPolygon polygon) {
         final cornerSpots = Float32List(2 * polygon.length);
-        if (!plain) {
-          for (var c = 0; c < polygon.length; c++) {
-            _spotInto(
-              laid[side],
-              camera,
-              polygon.a(c),
-              polygon.s(c),
-              cornerSpots,
-              2 * c,
-            );
-          }
+        for (var c = 0; c < polygon.length; c++) {
+          _spotInto(
+            cutFrom,
+            camera,
+            polygon.a(c),
+            polygon.s(c),
+            cornerSpots,
+            2 * c,
+          );
         }
         void corner(int c) {
           final (x, y) = camera.seen(polygon.x(c), polygon.y(c), polygon.z(c));
-          final colour = shaded ? shadeOf(polygon.d(c), plain: plain) : 0;
+          // A side that is not shaded has no darkness at any point.
+          final colour = sideColours == null
+              ? 0
+              : shadeOf(polygon.d(c), plain: plain);
           batch.add(x, y, colour, cornerSpots[2 * c], cornerSpots[2 * c + 1]);
         }
 
@@ -503,7 +518,7 @@ class PageTurnPainter extends CustomPainter {
         final ends = [p, q, r];
         triangle.clear();
         for (final k in ends) {
-          triangle.addOnPaper(
+          triangle.add(
             mesh.x[k],
             mesh.y[k],
             mesh.z[k],
@@ -553,14 +568,20 @@ class PageTurnPainter extends CustomPainter {
   /// across and [PageTurnConstants.shadowReach] page lengths out.
   ///
   /// The paper above each surface, on its side of the hinge, casts its shadow
-  /// point by point from the [lamp] ([PageTurnLamp.fall]) round each band's
-  /// outline, so the shadow's edges follow the curves the lamp casts straight
-  /// edges into. Paper lying on a surface, within
-  /// [PageTurnConstants.shadowTouchTolerance], casts none. A slice edge-on to
-  /// the lamp in a row is cast as its two sides, so each part's shadow runs
-  /// one way round and overlapping shadows are drawn once. Each surface's
-  /// shadow is blurred by [PageTurnStyle.shadowBlurRadius] and clipped to the
-  /// surface.
+  /// from the [lamp] ([PageTurnLamp.fall]). Each part of the paper casts the
+  /// alpha of its side the lamp sees, with a plain reverse taking the front's
+  /// outline: a shadow is the paper as the lamp sees it, as the page drawn is
+  /// the paper as the camera sees it.
+  /// Its triangles retain their flat image coordinates through clipping and
+  /// projection. Paper at the surface does not cast a shadow on itself.
+  /// A triangle edge-on to the lamp in a row is cast as its two sides of
+  /// that row, where its shadow folds over.
+  ///
+  /// Each surface's shadow is composited at full coverage in a layer of its
+  /// own, then drawn at the shadow's opacity and blurred by
+  /// [PageTurnStyle.shadowBlurRadius], clipped to the receiving surface.
+  /// With [PageTurnStyle.shadowBeyondPage], the shadow can also fall as far
+  /// again past the sides of both and the far end of the stack's top.
   void _paintSurfaceShadow(
     Canvas canvas,
     _SliceMesh mesh,
@@ -570,14 +591,15 @@ class PageTurnPainter extends CustomPainter {
     final slices = mesh.slices;
     final width = slices.width;
     const reach = PageTurnConstants.shadowReach;
-    const touch = PageTurnConstants.shadowTouchTolerance;
+    const least = PageTurnConstants.shadowTouchTolerance;
     final height = lamp.height;
 
     // The surfaces, each running (ey, ez) from the hinge: the stack's top, and
     // the landing surface while the camera sees it beside the stack. The
     // paper casting a shadow on each is kept between planes (cx, cy, cz, c),
-    // where cx·x + cy·y + cz·z + c is at least 0: its side of the hinge, above
-    // the touch tolerance, and on the landing surface within its reach.
+    // where cx·x + cy·y + cz·z + c is at least 0: its side of the hinge, at
+    // least the contact tolerance above it, and on the landing surface
+    // within its reach.
     final angle = completionAngle * math.pi / 180;
     final cos = math.cos(angle), sin = math.sin(angle);
     final surfaces = [
@@ -585,7 +607,7 @@ class PageTurnPainter extends CustomPainter {
         ey: 1.0,
         ez: 0.0,
         onTop: true,
-        bounds: const [(0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, -touch)],
+        bounds: [(0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, -least)],
       ),
       if (PageTurnConstants.cameraDistance * cos <
           PageTurnConstants.cameraAlong * sin)
@@ -595,32 +617,47 @@ class PageTurnPainter extends CustomPainter {
           onTop: false,
           bounds: [
             (0.0, -1.0, 0.0, 0.0),
-            (0.0, sin, -cos, -touch),
+            (0.0, sin, -cos, -least),
             (0.0, height - reach * sin, reach * cos, -height * reach * cos),
           ],
         ),
     ];
 
-    final paint = Paint()
-      ..color = style.shadowColor.withValues(
-        alpha: style.shadowOpacity * PageTurnConstants.surfaceShadowStrength,
-      );
-    // MaskFilter.blur takes only a sigma above 0: at a radius of 0 the
+    final colour = style.shadowColor.withValues(
+      alpha: style.shadowOpacity * PageTurnConstants.surfaceShadowStrength,
+    );
+    // What a surface's layer is drawn with: of a layer's colour only the
+    // opacity counts, and at a radius of 0 the layer has no blur, so the
     // shadow is sharp.
+    final layer = Paint()..color = colour;
     if (style.shadowBlurRadius > 0) {
-      paint.maskFilter = MaskFilter.blur(
-        BlurStyle.normal,
-        Shadow.convertRadiusToSigma(style.shadowBlurRadius),
-      );
+      final sigma = Shadow.convertRadiusToSigma(style.shadowBlurRadius);
+      layer.imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
     }
+    final laid = _laidImages(camera);
+    final papers = [for (final face in laid) Paint()..shader = face.shader];
     final (lyingX, lyingY, lyingZ) = (mesh.lyingX, mesh.lyingY, mesh.lyingZ);
-    final outlines = mesh.outlines.list, outlineFirst = mesh.outlineFirst;
-    // Working space for cutting the bands ([PageTurnPolygon.cut]): a band,
-    // the polygon a cut puts the part kept into, the two swapped after each
-    // cut, and the band's side beyond where its slice is edge-on to the lamp.
-    var part = PageTurnPolygon(PageTurnPolygon.inSpace);
-    var into = PageTurnPolygon(PageTurnPolygon.inSpace);
-    final side = PageTurnPolygon(PageTurnPolygon.inSpace);
+    final triangles = mesh.lyingTriangles.list;
+    final triangleFirst = mesh.lyingTriangleFirst;
+    // Working space for cutting the paper ([PageTurnPolygon.cut]): a
+    // triangle, the polygon a cut puts the part kept into, the two swapped
+    // after each cut, and the triangle's side beyond where it is edge-on to
+    // the lamp.
+    var part = PageTurnPolygon();
+    var into = PageTurnPolygon();
+    final side = PageTurnPolygon();
+    // The shadows' triangles for one draw of each side's image, every corner
+    // a vertex of its own in the shadow's colour and a corner's spot in the
+    // image. Plain paper also takes the opacity of its colour. The layer
+    // takes their coverage alike in any order, so each image's triangles are
+    // drawn together.
+    final batches = [
+      for (final _ in laid)
+        PageTurnTriangles(Float64List(0), Float64List(0), 0),
+    ];
+    final opaque = colour.withValues(alpha: 1).toARGB32();
+    final plain = colour.withValues(alpha: style.backgroundColor.a).toARGB32();
+    final spot = Float32List(2);
     for (final (:ey, :ez, :onTop, :bounds) in surfaces) {
       // Where the camera sees the point [along] the surface from the hinge,
       // [across] the page.
@@ -629,70 +666,113 @@ class PageTurnPainter extends CustomPainter {
         return Offset(seenX, seenY);
       }
 
-      final shape = Path();
-      var shadowed = false;
-      // Adds the shadow of the [polygon], which is nowhere edge-on to the
-      // lamp, to the shape, one way round.
-      void cast(PageTurnPolygon polygon) {
-        if (polygon.length < 3) return;
-        shadowed = true;
-        final seen = [
-          for (var k = 0; k < polygon.length; k++)
-            seenOn(polygon.x(k), lamp.fall(polygon.y(k), polygon.z(k), ey, ez)),
-        ];
-        var area = 0.0;
-        for (var k = 0; k < seen.length; k++) {
-          final (p, q) = (seen[k], seen[(k + 1) % seen.length]);
-          area += p.dx * q.dy - q.dx * p.dy;
+      // The layer opens once there is something to draw, and each finished
+      // batch is drawn into it and its vertices released.
+      var opened = false;
+      // Draws the triangles of the image of side [face].
+      void take(int face) {
+        final batch = batches[face];
+        if (batch.isEmpty) return;
+        if (!opened) {
+          canvas.save();
+          final beside = style.shadowBeyondPage ? reach : 0.0;
+          final far = onTop ? reach + beside : reach;
+          if (onTop) {
+            canvas.clipRect(
+              Rect.fromPoints(seenOn(-beside, 0), seenOn(width + beside, far)),
+            );
+          } else {
+            canvas.clipPath(
+              Path()..addPolygon([
+                seenOn(-beside, 0),
+                seenOn(width + beside, 0),
+                seenOn(width + beside, far),
+                seenOn(-beside, far),
+              ], true),
+            );
+          }
+          canvas.saveLayer(null, layer);
+          opened = true;
         }
-        shape.addPolygon(area < 0 ? seen.reversed.toList() : seen, true);
+        final vertices = batch.vertices(coloured: true);
+        canvas.drawVertices(vertices, BlendMode.dstIn, papers[face]);
+        vertices.dispose();
+        batch.clear();
+      }
+
+      // Adds [polygon]'s corner [k] where the lamp casts it on the surface,
+      // in [ink], at its spot in the image of side [face].
+      void addCorner(PageTurnPolygon polygon, int k, int face, int ink) {
+        final seen = seenOn(
+          polygon.x(k),
+          lamp.fall(polygon.y(k), polygon.z(k), ey, ez),
+        );
+        _spotInto(laid[face], camera, polygon.a(k), polygon.s(k), spot, 0);
+        batches[face].add(seen.dx, seen.dy, ink, spot[0], spot[1]);
+      }
+
+      // Adds the shadow of the [polygon], which is nowhere edge-on to the
+      // lamp, fanned from its first corner: the coverage of its paper's back
+      // where the lamp sees the back ([litBack]), and otherwise of its front.
+      void add(PageTurnPolygon polygon, {required bool litBack}) {
+        final face = litBack && backImage != null ? 1 : 0;
+        final ink = litBack && backImage == null ? plain : opaque;
+        if (polygon.length < 3 || (ink >>> 24) == 0) return;
+        for (var c = 1; c + 1 < polygon.length; c++) {
+          if (!batches[face].hasRoom(3)) take(face);
+          addCorner(polygon, 0, face, ink);
+          addCorner(polygon, c, face, ink);
+          addCorner(polygon, c + 1, face, ink);
+        }
       }
 
       for (var i = 0; i < slices.n; i++) {
+        if (triangleFirst[i] == triangleFirst[i + 1]) continue;
         final (nx, ny, nz) = slices.sliceNormal(i);
-        for (var b = mesh.bandFirst[i]; b < mesh.bandFirst[i + 1]; b++) {
+        for (var v = triangleFirst[i]; v < triangleFirst[i + 1]; v += 3) {
+          // The triangle as its paper lies, each corner with its flat point;
+          // a corner's darkness is not read.
           part.clear();
-          for (var o = outlineFirst[b]; o < outlineFirst[b + 1]; o++) {
-            final k = outlines[o];
-            part.add(lyingX[k], lyingY[k], lyingZ[k]);
+          for (var c = v; c < v + 3; c++) {
+            final k = triangles[c];
+            part.add(lyingX[k], lyingY[k], lyingZ[k], mesh.a[k], mesh.s[k], 0);
           }
           for (final bound in bounds) {
             part.cut(bound, into);
             (part, into) = (into, part);
           }
           if (part.length < 3) continue;
-          // The two sides of where across the page the slice's plane meets
-          // the lamp's line, unless the plane runs along that line.
+          // The lamp, from its line over the hinge in the row of a point (x,
+          // y, z) of the slice's plane, sees the plane's back where
+          // ny·(0 − y) + nz·(height − z), which is nx·(x − edgeOn) in the
+          // plane, is below 0. So the side the lamp sees changes only where
+          // the plane meets the lamp's line, and there the paper's shadow has
+          // no width. The two sides of that line are cast apart, unless the
+          // plane runs along it.
           if (nx != 0) {
             final edgeOn =
                 part.x(0) + (ny * part.y(0) + nz * (part.z(0) - height)) / nx;
             part.cut((1, 0, 0, -edgeOn), into, side);
             (part, into) = (into, part);
-            cast(side);
+            add(side, litBack: nx > 0);
+            add(part, litBack: nx < 0);
+          } else {
+            add(part, litBack: nz * (height - part.z(0)) - ny * part.y(0) < 0);
           }
-          cast(part);
         }
       }
 
-      if (!shadowed) continue;
-      canvas.save();
-      if (onTop) {
-        // The stack's top lies flat, so the camera sees it as the canvas's
-        // rectangle.
-        canvas.clipRect(Rect.fromPoints(seenOn(0, 0), seenOn(width, reach)));
-      } else {
-        canvas.clipPath(
-          Path()..addPolygon([
-            seenOn(0, 0),
-            seenOn(width, 0),
-            seenOn(width, reach),
-            seenOn(0, reach),
-          ], true),
-        );
+      for (var face = 0; face < batches.length; face++) {
+        take(face);
       }
-      canvas
-        ..drawPath(shape, paint)
-        ..restore();
+      if (opened) {
+        canvas
+          ..restore()
+          ..restore();
+      }
+    }
+    for (final (:shader, length: _, breadth: _, fromHinge: _) in laid) {
+      shader.dispose();
     }
   }
 

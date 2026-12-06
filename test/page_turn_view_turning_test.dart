@@ -123,9 +123,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(page(6), findsOneWidget);
+      expect(page(5), findsNothing);
       expect(controller.page, 6);
-      // The pages in between are not built.
-      expect(created, [0, 6]);
+      // Of the pages in between, only the one on the last sheet turned is
+      // built, for the turn: the turning paper's back, plain paper, has its
+      // outline.
+      expect(created, [0, 5, 6]);
       expect(changed, [6]);
     });
 

@@ -37,8 +37,8 @@ final class _Book {
   final List<(double, double, double, double)> planes;
 
   /// Working space for an edge cut along the planes ([addPointsOn]).
-  final _edge = PageTurnPolygon(PageTurnPolygon.onPaper);
-  final _edgeCut = PageTurnPolygon(PageTurnPolygon.onPaper);
+  final _edge = PageTurnPolygon();
+  final _edgeCut = PageTurnPolygon();
 
   /// Which planes the point ([x], [y], [z]) is outside of, one bit a plane
   /// in [planes]' order, and, in the bits above those, which it is inside of,
@@ -93,8 +93,7 @@ final class _Book {
     for (final plane in planes) {
       final next = <(PageTurnPolygon, bool)>[];
       for (final (part, within) in parts) {
-        final inside = PageTurnPolygon(part.stride),
-            beyond = PageTurnPolygon(part.stride);
+        final inside = PageTurnPolygon(), beyond = PageTurnPolygon();
         part.cut(plane, inside, beyond);
         if (inside.length > 0) next.add((inside, within));
         if (beyond.length > 0) next.add((beyond, false));
@@ -111,7 +110,7 @@ final class _Book {
   /// [from] to corner [to] of [polygon], in order from [from], leaving out
   /// the ends: the edge cut along each plane in turn, every piece of it along
   /// every plane that crosses it, at the corner [PageTurnPolygon.cut] puts
-  /// there. The polygons are [PageTurnPolygon.onPaper].
+  /// there.
   void addPointsOn(
     PageTurnPolygon polygon,
     int from,

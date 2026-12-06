@@ -88,6 +88,30 @@ void main() {
     return pixelsOf(tester, key);
   }
 
+  const paper = PageTurnStyle(backgroundColor: Color(0xFF80A0C0));
+
+  /// A side with paper only in a block off its centre, in [colour]: the
+  /// block's place shows which way round an outline of the side is drawn.
+  Widget block(Color colour, {Alignment at = const Alignment(-0.6, -0.4)}) =>
+      Align(
+        alignment: at,
+        child: SizedBox(
+          width: 120,
+          height: 80,
+          child: ColoredBox(color: colour),
+        ),
+      );
+  Widget blockOf(int sheet) => block(Color(0xFF203050 + 0x302010 * sheet));
+
+  /// The outline of a [block], as plain paper across its sheet has it when
+  /// the sheets turn over [edge].
+  Widget outline(PageTurnEdge edge) => block(
+    paper.backgroundColor,
+    at: edge.isVerticalAxis
+        ? const Alignment(-0.6, 0.4)
+        : const Alignment(0.6, -0.4),
+  );
+
   group('one sheet at a time', () {
     testWidgets('with no sheets yet, shows none and keeps the controller\'s '
         'position, then starts on it once it has sheets', (tester) async {
@@ -240,6 +264,124 @@ void main() {
         ),
       );
       expect(paper, equals(await pixelsOf(tester, key)));
+    });
+
+    testWidgets('a plain front has the outline of its sheet\'s back, '
+        'mirrored', (tester) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: PageTurnView.sheets(
+              sheetCount: 2,
+              frontBuilder: (context, index) => null,
+              backBuilder: (context, index) => blockOf(index),
+              style: paper,
+            ),
+          ),
+        ),
+      );
+      final drawn = await pixelsOf(tester, key);
+
+      await tester.pumpWidget(
+        RepaintBoundary(key: key, child: outline(PageTurnEdge.left)),
+      );
+      expect(drawn, equals(await pixelsOf(tester, key)));
+    });
+
+    testWidgets('a turn of several sheets together has on its back the '
+        'outline of the last sheet\'s front, or paper filling its box where '
+        'that front is plain too, where the backs are plain: with no back '
+        'builder, a back builder giving null, or pages', (tester) async {
+      // Each front's block lies in a place of its own, so an outline shows
+      // which front it is of.
+      const places = [
+        Alignment(-0.6, -0.4),
+        Alignment(0.5, 0.5),
+        Alignment(-0.2, 0.6),
+        Alignment(0.3, -0.6),
+      ];
+      // The turn from the first sheet to the fourth, which runs linearly over
+      // 400 milliseconds, at times through it. The view is placed to show
+      // the sheets as they turn beyond it.
+      Future<List<Uint8List>> frames(
+        PageTurnView Function(PageTurnController controller) view,
+      ) async {
+        final controller = controllerOn();
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 400),
+                child: view(controller),
+              ),
+            ),
+          ),
+        );
+        controller.animateToPage(3);
+        await tester.pump();
+        final drawn = <Uint8List>[];
+        for (var frame = 0; frame < 5; frame++) {
+          await tester.pump(const Duration(milliseconds: 70));
+          drawn.add(await pixelsOf(tester, key));
+        }
+        return drawn;
+      }
+
+      // The last sheet turned is sheet 2.
+      for (final lastPlain in [false, true]) {
+        Widget? frontOf(BuildContext context, int index) =>
+            lastPlain && index == 2
+            ? null
+            : block(const Color(0xFF203050), at: places[index]);
+        Widget outlineOf(BuildContext context, int index) =>
+            lastPlain && index == 2
+            ? ColoredBox(color: paper.backgroundColor)
+            : block(
+                paper.backgroundColor,
+                at: Alignment(-places[index].x, places[index].y),
+              );
+        PageTurnView sheetsWith(
+          PageTurnController controller, {
+          NullableIndexedWidgetBuilder? backBuilder,
+        }) => PageTurnView.sheets(
+          sheetCount: 4,
+          frontBuilder: frontOf,
+          backBuilder: backBuilder,
+          controller: controller,
+          duration: const Duration(milliseconds: 400),
+          curve: Curves.linear,
+          style: paper,
+        );
+        final outlined = await frames(
+          (controller) => sheetsWith(controller, backBuilder: outlineOf),
+        );
+        for (final plain in <PageTurnView Function(PageTurnController)>[
+          (controller) => sheetsWith(controller),
+          (controller) =>
+              sheetsWith(controller, backBuilder: (context, index) => null),
+          if (!lastPlain)
+            (controller) => PageTurnView.builder(
+              itemCount: 4,
+              itemBuilder: (context, index) => frontOf(context, index)!,
+              controller: controller,
+              duration: const Duration(milliseconds: 400),
+              curve: Curves.linear,
+              style: paper,
+            ),
+        ]) {
+          expect(
+            await frames(plain),
+            equals(outlined),
+            reason: lastPlain ? 'last front plain' : 'last front a block',
+          );
+        }
+      }
     });
 
     testWidgets('a screen reader is told the sheet shown among the view\'s '
@@ -441,6 +583,410 @@ void main() {
       });
       expect(shown.getSemanticsData().scrollIndex, 3);
       expect(items, unorderedEquals([3, 4]));
+    });
+  });
+
+  group('plain paper in a book', () {
+    /// A book of two sheets with plain backs, open on the back of the first
+    /// facing the front of the second. Each front is the [blockOf] its sheet.
+    Widget plainBacked({
+      PageTurnController? controller,
+      PageTurnEdge? edge,
+      PageTurnLayout layout = book,
+      NullableIndexedWidgetBuilder? frontBuilder,
+    }) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: PageTurnView.sheets(
+        sheetCount: 2,
+        frontBuilder: frontBuilder ?? (context, index) => blockOf(index),
+        controller: controller ?? controllerOn(1),
+        edge: edge,
+        layout: layout,
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.linear,
+        style: paper,
+      ),
+    );
+
+    /// The pixels of [toward] on the half of the view toward [edge] and
+    /// [away] on the other half.
+    Future<Uint8List> halves(
+      WidgetTester tester,
+      PageTurnEdge edge, {
+      required Widget toward,
+      required Widget away,
+    }) async {
+      final key = GlobalKey();
+      final fromStart = edge == PageTurnEdge.left || edge == PageTurnEdge.top;
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: Flex(
+            direction: edge.isVerticalAxis ? Axis.vertical : Axis.horizontal,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            textDirection: TextDirection.ltr,
+            children: [
+              Expanded(child: fromStart ? toward : away),
+              Expanded(child: fromStart ? away : toward),
+            ],
+          ),
+        ),
+      );
+      return pixelsOf(tester, key);
+    }
+
+    for (final edge in PageTurnEdge.values) {
+      testWidgets('lying flat, has the outline of its sheet\'s other side, '
+          'mirrored over the ${edge.name} edge', (tester) async {
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: plainBacked(edge: edge),
+          ),
+        );
+        final drawn = await pixelsOf(tester, key);
+
+        final sides = await halves(
+          tester,
+          edge,
+          toward: outline(edge),
+          away: blockOf(1),
+        );
+        expect(drawn, equals(sides));
+      });
+    }
+
+    testWidgets('fills its box where its sheet\'s other side is plain too, '
+        'or holds a platform view', (tester) async {
+      for (final front in <Widget?>[null, const PlatformViewStandIn()]) {
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: plainBacked(
+              frontBuilder: (context, index) =>
+                  index == 0 ? front : blockOf(index),
+            ),
+          ),
+        );
+        final drawn = await pixelsOf(tester, key);
+
+        final sides = await halves(
+          tester,
+          PageTurnEdge.left,
+          toward: ColoredBox(color: paper.backgroundColor),
+          away: blockOf(1),
+        );
+        expect(drawn, equals(sides));
+      }
+    });
+
+    testWidgets('lifted by a turn back, keeps that outline on the turning '
+        'sheet, which has its other side on its back', (tester) async {
+      final controller = controllerOn(1);
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: plainBacked(
+            controller: controller,
+            layout: const PageTurnLayout.book(
+              backTurn: PageTurnBackTurn.turnedOver,
+            ),
+          ),
+        ),
+      );
+
+      controller.previousPage();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      final drawn = await pixelsOf(tester, key);
+
+      // Sheet 0 turns back, off the half toward the edge, where nothing lies
+      // under it. Early in the turn its plain side still faces the reader.
+      final engine = await engineFrame(
+        tester,
+        flat: Row(
+          children: [
+            const Spacer(),
+            Expanded(child: blockOf(1)),
+          ],
+        ),
+        face: outline(PageTurnEdge.left),
+        back: blockOf(0),
+        box: const Rect.fromLTWH(0, 0, 400, 600),
+        progress: 0.3,
+        edge: PageTurnEdge.right,
+        completionAngle: PageTurnInputs.minCompletionAngle,
+        style: paper,
+      );
+      expect(drawn, equals(engine));
+    });
+
+    for (final (name, from, backTurn) in [
+      ('on', 1, PageTurnBackTurn.reversed),
+      ('back, played backward', 3, PageTurnBackTurn.reversed),
+      ('back with turnedOver', 3, PageTurnBackTurn.turnedOver),
+    ]) {
+      testWidgets('on a turn of several sheets together, $name, each plain '
+          'side has the outline of its own sheet\'s other side, as it has '
+          'lying flat', (tester) async {
+        // Each pictured side's block lies in a place of its own, so an
+        // outline shows which side it is of: one at (x, y) is drawn across
+        // its sheet at (−x, y).
+        Widget at(double x, double y) =>
+            block(const Color(0xFF203050), at: Alignment(x, y));
+        Widget outlineAt(double x, double y) =>
+            block(paper.backgroundColor, at: Alignment(-x, y));
+        final fronts = <Widget?>[
+          at(-0.6, -0.4),
+          null,
+          at(-0.2, 0.6),
+          at(0.3, -0.6),
+        ];
+        final backs = <Widget?>[null, at(0.5, 0.5), null, null];
+        final controller = controllerOn(from);
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: PageTurnView.sheets(
+                sheetCount: 4,
+                frontBuilder: (context, index) => fronts[index],
+                backBuilder: (context, index) => backs[index],
+                controller: controller,
+                layout: PageTurnLayout.book(backTurn: backTurn),
+                duration: const Duration(milliseconds: 400),
+                curve: Curves.linear,
+                style: paper,
+              ),
+            ),
+          ),
+        );
+
+        controller.animateToPage(4 - from);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 160));
+        final drawn = await pixelsOf(tester, key);
+
+        // Sheets 1 and 2 turn together, over the back of sheet 0 and the
+        // front of sheet 3: the plain front of sheet 1 in the outline of that
+        // sheet's back, and the plain back of sheet 2 in the outline of that
+        // sheet's front. A turn back with turnedOver lifts them back up, off
+        // the half toward the edge.
+        final front1 = outlineAt(0.5, 0.5);
+        final back2 = outlineAt(-0.2, 0.6);
+        final turnedOver = backTurn == PageTurnBackTurn.turnedOver;
+        final engine = await engineFrame(
+          tester,
+          flat: Row(
+            children: [
+              Expanded(child: outlineAt(-0.6, -0.4)),
+              Expanded(child: at(0.3, -0.6)),
+            ],
+          ),
+          face: turnedOver ? back2 : front1,
+          back: turnedOver ? front1 : back2,
+          box: turnedOver
+              ? const Rect.fromLTWH(0, 0, 400, 600)
+              : const Rect.fromLTWH(400, 0, 400, 600),
+          progress: 0.4,
+          direction: from == 3 && !turnedOver
+              ? PageTurnDirection.backward
+              : PageTurnDirection.forward,
+          edge: turnedOver ? PageTurnEdge.right : PageTurnEdge.left,
+          completionAngle: PageTurnInputs.minCompletionAngle,
+          style: paper,
+        );
+        expect(drawn, equals(engine));
+      });
+    }
+
+    testWidgets('the side it takes its outline from is out of sight: found '
+        'only off stage, with its animations paused, told to no screen '
+        'reader and without the keyboard focus', (tester) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      final controller = controllerOn();
+      await tester.pumpWidget(
+        plainBacked(
+          controller: controller,
+          frontBuilder: (context, index) => index == 0
+              ? Focus(focusNode: focus, child: const Looping(0))
+              : blockOf(index),
+        ),
+      );
+      focus.requestFocus();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Page 0 at 0.25'), findsOneWidget);
+      expect(focus.hasFocus, isTrue);
+
+      controller.nextPage();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final lent = looped(0);
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.textContaining('Page 0'), findsNothing);
+      expect(looped(0), isNotNull);
+      expect(looped(0), lent);
+      expect(find.semantics.byLabel(RegExp('Page 0')), findsNothing);
+      expect(focus.hasFocus, isFalse);
+    });
+
+    /// The layer the one outline in the view is painted in.
+    ColorFilterLayer outlineIn(WidgetTester tester) =>
+        tester.layers.whereType<ColorFilterLayer>().single;
+
+    testWidgets('lying flat as a sheet turns, its outline is painted with the '
+        'same layers each frame', (tester) async {
+      final controller = controllerOn(2);
+      await tester.pumpWidget(
+        sheets(controller: controller, layout: book, plainBacks: true),
+      );
+      final outline = outlineIn(tester);
+      final mirrored = outline.firstChild;
+      expect(mirrored, isA<TransformLayer>());
+
+      controller.nextPage();
+      await tester.pump();
+      for (var frame = 0; frame < 3; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(outlineIn(tester), same(outline));
+        expect(outline.firstChild, same(mirrored));
+      }
+    });
+
+    testWidgets('the layers of its outline are let go once it is covered, '
+        'once its sheet turns and once the view is gone', (tester) async {
+      final controller = controllerOn(2);
+      await tester.pumpWidget(
+        sheets(controller: controller, layout: book, plainBacks: true),
+      );
+      final covered = outlineIn(tester);
+      final coveredMirror = covered.firstChild!;
+
+      controller.nextPage();
+      await tester.pumpAndSettle();
+      final turning = outlineIn(tester);
+      final turningMirror = turning.firstChild!;
+      expect(turning, isNot(same(covered)));
+      expect(covered.debugDisposed, isTrue);
+      expect(coveredMirror.debugDisposed, isTrue);
+
+      controller.previousPage();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final shown = outlineIn(tester);
+      final shownMirror = shown.firstChild!;
+      expect(shown, isNot(same(turning)));
+      expect(turning.debugDisposed, isTrue);
+      expect(turningMirror.debugDisposed, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      expect(shown.debugDisposed, isTrue);
+      expect(shownMirror.debugDisposed, isTrue);
+    });
+
+    testWidgets('the layers of its outline are let go once the side it '
+        'takes its outline from is no longer built', (tester) async {
+      final controller = controllerOn(4);
+      await tester.pumpWidget(
+        sheets(
+          sheetCount: 5,
+          controller: controller,
+          layout: book,
+          plainBacks: true,
+        ),
+      );
+      final outline = outlineIn(tester);
+      final mirror = outline.firstChild!;
+      expect(find.text('Front 3', skipOffstage: false), findsOneWidget);
+
+      controller.jumpToPage(0);
+      await tester.pump();
+      expect(find.text('Front 3', skipOffstage: false), findsNothing);
+      expect(outline.debugDisposed, isTrue);
+      expect(mirror.debugDisposed, isTrue);
+    });
+
+    testWidgets('from a side that holds a platform view, lets go of the '
+        'layers its outline could not be painted in', (tester) async {
+      final controller = controllerOn(1);
+      await tester.pumpWidget(
+        plainBacked(
+          controller: controller,
+          frontBuilder: (context, index) =>
+              index == 0 ? const PlatformViewStandIn() : blockOf(index),
+        ),
+      );
+      // The layer of the side that holds the platform view.
+      Layer sideLayer() => tester
+          .renderObject(
+            find
+                .ancestor(
+                  of: find.byType(PlatformViewStandIn, skipOffstage: false),
+                  matching: find.byType(RepaintBoundary, skipOffstage: false),
+                )
+                .first,
+          )
+          .debugLayer!;
+      expect(sideLayer().parent, isNull);
+
+      // Another sheet turns, and the view is painted each frame.
+      controller.nextPage();
+      await tester.pump();
+      for (var frame = 0; frame < 3; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(sideLayer().parent, isNull);
+      }
+    });
+
+    testWidgets('a touch on it stops at it, short of the side it takes its '
+        'outline from and of what lies behind the view', (tester) async {
+      final taps = <Object>[];
+      await tester.pumpWidget(
+        Stack(
+          textDirection: TextDirection.ltr,
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => taps.add('behind'),
+              ),
+            ),
+            plainBacked(
+              frontBuilder: (context, index) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => taps.add(index),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      await tester.tapAt(nearTheLeft);
+      expect(taps, isEmpty);
+      await tester.tapAt(nearTheRight);
+      expect(taps, [1]);
+    });
+
+    testWidgets('with preloadPages of 0, the side it takes its outline from '
+        'is built all the same', (tester) async {
+      await tester.pumpWidget(
+        sheets(
+          controller: controllerOn(1),
+          layout: book,
+          plainBacks: true,
+          preloadPages: 0,
+        ),
+      );
+
+      // The front of sheet 0, for its plain back, and the front of sheet 1.
+      expect(created, unorderedEquals([0, 2]));
     });
   });
 

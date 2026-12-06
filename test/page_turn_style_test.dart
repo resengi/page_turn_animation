@@ -12,6 +12,7 @@ const _custom = PageTurnStyle(
   shadowColor: Colors.blue,
   shadowOpacity: 0.5,
   shadowBlurRadius: 15.5,
+  shadowBeyondPage: true,
   lampDistanceFromPage: 3.5,
   segments: 50,
   curlIntensity: 1.5,
@@ -24,6 +25,7 @@ final _fields = <(String, Object Function(PageTurnStyle), Object)>[
   ('shadowColor', (s) => s.shadowColor, Colors.green),
   ('shadowOpacity', (s) => s.shadowOpacity, 0.3),
   ('shadowBlurRadius', (s) => s.shadowBlurRadius, 30.0),
+  ('shadowBeyondPage', (s) => s.shadowBeyondPage, false),
   ('lampDistanceFromPage', (s) => s.lampDistanceFromPage, 4.0),
   ('segments', (s) => s.segments, 200),
   ('curlIntensity', (s) => s.curlIntensity, 0.5),
@@ -39,6 +41,7 @@ PageTurnStyle _changed(String name, Object value) => switch (name) {
   'shadowColor' => _custom.copyWith(shadowColor: value as Color),
   'shadowOpacity' => _custom.copyWith(shadowOpacity: value as double),
   'shadowBlurRadius' => _custom.copyWith(shadowBlurRadius: value as double),
+  'shadowBeyondPage' => _custom.copyWith(shadowBeyondPage: value as bool),
   'lampDistanceFromPage' => _custom.copyWith(
     lampDistanceFromPage: value as double,
   ),
@@ -56,6 +59,7 @@ void main() {
         expect(style.shadowColor, Colors.black);
         expect(style.shadowOpacity, 0.9);
         expect(style.shadowBlurRadius, 20.0);
+        expect(style.shadowBeyondPage, isFalse);
         expect(style.lampDistanceFromPage, 2.0);
         expect(style.segments, 100);
         expect(style.curlIntensity, 1.0);
@@ -66,6 +70,7 @@ void main() {
         expect(_custom.shadowColor, Colors.blue);
         expect(_custom.shadowOpacity, 0.5);
         expect(_custom.shadowBlurRadius, 15.5);
+        expect(_custom.shadowBeyondPage, isTrue);
         expect(_custom.lampDistanceFromPage, 3.5);
         expect(_custom.segments, 50);
         expect(_custom.curlIntensity, 1.5);
@@ -225,6 +230,7 @@ void main() {
           shadowColor: Colors.blue,
           shadowOpacity: 0.5,
           shadowBlurRadius: 15.5,
+          shadowBeyondPage: true,
           lampDistanceFromPage: 3.5,
           segments: 50,
           curlIntensity: 1.5,
@@ -250,8 +256,8 @@ void main() {
         _custom.toString(),
         'PageTurnStyle(backgroundColor: ${Colors.grey}, '
         'shadowColor: ${Colors.blue}, shadowOpacity: 0.5, '
-        'shadowBlurRadius: 15.5, lampDistanceFromPage: 3.5, segments: 50, '
-        'curlIntensity: 1.5)',
+        'shadowBlurRadius: 15.5, shadowBeyondPage: true, '
+        'lampDistanceFromPage: 3.5, segments: 50, curlIntensity: 1.5)',
       );
     });
   });

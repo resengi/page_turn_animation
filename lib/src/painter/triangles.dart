@@ -73,14 +73,14 @@ class PageTurnTriangles {
 
   /// Adds the triangle through points [p], [q] and [r], each in its colour in
   /// [pointColours] (or 0 without them) and at its spot in [pointSpots] (two
-  /// numbers a point; or none). The colours and spots are the same for every
-  /// triangle until the triangles are drawn ([clear]).
+  /// numbers a point). The colours and spots are the same for every triangle
+  /// until the triangles are drawn ([clear]).
   void addPoints(
     int p,
     int q,
     int r,
     Int32List? pointColours,
-    Float32List? pointSpots,
+    Float32List pointSpots,
   ) {
     final positions = _pointPositions;
     final mean = _meanIfThin(
@@ -103,8 +103,8 @@ class PageTurnTriangles {
         positions[2 * k],
         positions[2 * k + 1],
         mean ?? pointColours?[k] ?? 0,
-        pointSpots?[2 * k] ?? 0,
-        pointSpots?[2 * k + 1] ?? 0,
+        pointSpots[2 * k],
+        pointSpots[2 * k + 1],
       );
       _indices[_cornerCount++] = vertex;
       if (mean == null) {
@@ -136,20 +136,15 @@ class PageTurnTriangles {
     }
   }
 
-  /// The triangles to draw, with their spots in an image if [spotted] and
-  /// their colours if [coloured].
-  ui.Vertices vertices({required bool spotted, required bool coloured}) =>
-      ui.Vertices.raw(
-        ui.VertexMode.triangles,
-        Float32List.sublistView(_positions, 0, 2 * _vertexCount),
-        textureCoordinates: spotted
-            ? Float32List.sublistView(_spots, 0, 2 * _vertexCount)
-            : null,
-        colors: coloured
-            ? Int32List.sublistView(_colours, 0, _vertexCount)
-            : null,
-        indices: Uint16List.sublistView(_indices, 0, _cornerCount),
-      );
+  /// The triangles to draw, with their spots in an image and, if [coloured],
+  /// their colours.
+  ui.Vertices vertices({required bool coloured}) => ui.Vertices.raw(
+    ui.VertexMode.triangles,
+    Float32List.sublistView(_positions, 0, 2 * _vertexCount),
+    textureCoordinates: Float32List.sublistView(_spots, 0, 2 * _vertexCount),
+    colors: coloured ? Int32List.sublistView(_colours, 0, _vertexCount) : null,
+    indices: Uint16List.sublistView(_indices, 0, _cornerCount),
+  );
 
   /// Starts the next triangles to draw, with none.
   void clear() {
@@ -247,25 +242,17 @@ bool _crosses(double over, double overNext) =>
     over < 0 ? overNext > 0 : over > 0 && overNext < 0;
 
 /// A convex polygon of the page, cut by planes ([cut]): its corners in order
-/// round it, [stride] numbers a corner. They are where it lies, across, along
-/// and up (x, y, z), and, [onPaper], also its flat point (a, s) and how dark
-/// it is (d).
+/// round it, each where it lies, across, along and up (x, y, z), its flat
+/// point (a, s) and how dark it is (d).
 final class PageTurnPolygon {
-  /// A polygon with no corners, [stride] numbers a corner: [inSpace] or
-  /// [onPaper].
-  PageTurnPolygon(this.stride);
-
-  /// The numbers a corner takes in space alone, and on paper.
-  static const inSpace = 3, onPaper = 6;
+  /// The numbers a corner takes.
+  static const _stride = 6;
 
   /// How far each corner of the polygon being cut ([cut]) is inside the
   /// plane: one list for every cut, as no cut runs inside another.
   static var _overs = Float64List(64);
 
-  /// The numbers a corner takes.
-  final int stride;
-
-  /// The corners, [stride] numbers each: the first [length] of them.
+  /// The corners, [_stride] numbers each: the first [length] of them.
   var _corners = Float64List(0);
   var _length = 0;
 
@@ -276,27 +263,16 @@ final class PageTurnPolygon {
   void clear() => _length = 0;
 
   /// Corner [k]'s place, flat point and darkness.
-  double x(int k) => _corners[stride * k];
-  double y(int k) => _corners[stride * k + 1];
-  double z(int k) => _corners[stride * k + 2];
-  double a(int k) => _corners[stride * k + 3];
-  double s(int k) => _corners[stride * k + 4];
-  double d(int k) => _corners[stride * k + 5];
+  double x(int k) => _corners[_stride * k];
+  double y(int k) => _corners[_stride * k + 1];
+  double z(int k) => _corners[_stride * k + 2];
+  double a(int k) => _corners[_stride * k + 3];
+  double s(int k) => _corners[_stride * k + 4];
+  double d(int k) => _corners[_stride * k + 5];
 
-  /// Adds the corner ([x], [y], [z]) of a polygon [inSpace].
-  void add(double x, double y, double z) {
-    assert(stride == inSpace);
-    final at = _next();
-    _corners
-      ..[at] = x
-      ..[at + 1] = y
-      ..[at + 2] = z;
-  }
-
-  /// Adds the corner of a polygon [onPaper] at ([x], [y], [z]), its flat point
-  /// ([a], [s]), as dark as [d].
-  void addOnPaper(double x, double y, double z, double a, double s, double d) {
-    assert(stride == onPaper);
+  /// Adds the corner at ([x], [y], [z]), its flat point ([a], [s]), as dark
+  /// as [d].
+  void add(double x, double y, double z, double a, double s, double d) {
     final at = _next();
     _corners
       ..[at] = x
@@ -309,9 +285,8 @@ final class PageTurnPolygon {
 
   /// Adds [polygon]'s corner [k].
   void addCorner(PageTurnPolygon polygon, int k) {
-    assert(polygon.stride == stride);
-    final at = _next(), from = stride * k;
-    for (var j = 0; j < stride; j++) {
+    final at = _next(), from = _stride * k;
+    for (var j = 0; j < _stride; j++) {
       _corners[at + j] = polygon._corners[from + j];
     }
   }
@@ -327,27 +302,25 @@ final class PageTurnPolygon {
     double overP,
     double overQ,
   ) {
-    assert(polygon.stride == stride);
     if (!polygon._comesFirst(p, q)) {
       addCrossing(polygon, q, p, overQ, overP);
       return;
     }
     final f = overP / (overP - overQ);
     final at = _next(), from = polygon._corners;
-    final (atP, atQ) = (stride * p, stride * q);
-    for (var j = 0; j < stride; j++) {
+    final (atP, atQ) = (_stride * p, _stride * q);
+    for (var j = 0; j < _stride; j++) {
       _corners[at + j] = from[atP + j] + f * (from[atQ + j] - from[atP + j]);
     }
   }
 
   /// Adds the middle of [polygon]: the mean of its corners.
   void addMiddle(PageTurnPolygon polygon) {
-    assert(polygon.stride == stride);
     final at = _next(), from = polygon._corners;
-    for (var j = 0; j < stride; j++) {
+    for (var j = 0; j < _stride; j++) {
       var sum = 0.0;
       for (var k = 0; k < polygon.length; k++) {
-        sum += from[stride * k + j];
+        sum += from[_stride * k + j];
       }
       _corners[at + j] = sum / polygon.length;
     }
@@ -358,8 +331,8 @@ final class PageTurnPolygon {
   /// plane ([_crosses]), and its part where it is at most 0 into [outside], if
   /// given, the two meeting along the plane. A corner on the plane is in both,
   /// and a polygon on one side of it, other than corners on it, is wholly in
-  /// that side's part. [inside] and [outside] are other polygons, of the same
-  /// [stride], and lose the corners they had.
+  /// that side's part. [inside] and [outside] are other polygons, and lose
+  /// the corners they had.
   void cut(
     (double, double, double, double) plane,
     PageTurnPolygon inside, [
@@ -370,7 +343,6 @@ final class PageTurnPolygon {
           !identical(outside, this) &&
           !identical(inside, outside),
     );
-    assert(inside.stride == stride && (outside?.stride ?? stride) == stride);
     inside.clear();
     outside?.clear();
     final count = _length;
@@ -408,9 +380,9 @@ final class PageTurnPolygon {
 
   /// Makes room for one more corner and gives where it starts.
   int _next() {
-    final at = stride * _length++;
-    if (at + stride > _corners.length) {
-      _corners = Float64List(math.max(16 * stride, 2 * (at + stride)))
+    final at = _stride * _length++;
+    if (at + _stride > _corners.length) {
+      _corners = Float64List(math.max(16 * _stride, 2 * (at + _stride)))
         ..setRange(0, at, _corners);
     }
     return at;
