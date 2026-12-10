@@ -29,6 +29,7 @@ void main() {
   }) {
     final (completionAngle, fingerStart, segments) = turn;
     final canvas = TestRecordingCanvas();
+    final style = PageTurnStyle(segments: segments);
     PageTurnPainter(
       image: image,
       progress: progress,
@@ -38,7 +39,8 @@ void main() {
       fingerStart: fingerStart,
       fingerAcross: fingerAcross,
       leanAngle: leanAngle,
-      style: PageTurnStyle(segments: segments),
+      style: style,
+      shadowBlurs: PageTurnShadowBlurs(style),
     ).paint(canvas, const Size(300, 400));
     return canvas.invocations.any(
       (call) => call.invocation.memberName == #drawVertices,

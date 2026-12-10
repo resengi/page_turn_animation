@@ -43,6 +43,7 @@ void main() {
         direction: direction,
         edge: edge,
         style: style,
+        shadowBlurs: PageTurnShadowBlurs(style),
         backImage: backImage,
         completionAngle: completionAngle,
         fingerStart: fingerStart,
@@ -82,6 +83,7 @@ void main() {
         direction: PageTurnDirection.forward,
         edge: PageTurnEdge.left,
         style: const PageTurnStyle(),
+        shadowBlurs: PageTurnShadowBlurs(const PageTurnStyle()),
         leanAngle: 30,
       ).paint(canvas, const Size(200, 300));
 
@@ -112,6 +114,7 @@ void main() {
               direction: PageTurnDirection.forward,
               edge: edge,
               style: const PageTurnStyle(),
+              shadowBlurs: PageTurnShadowBlurs(const PageTurnStyle()),
             ).paint(canvas, size),
             paintsNothing,
             reason: '$size ${edge.name}',
@@ -132,6 +135,7 @@ void main() {
           direction: PageTurnDirection.forward,
           edge: PageTurnEdge.left,
           style: const PageTurnStyle(),
+          shadowBlurs: PageTurnShadowBlurs(const PageTurnStyle()),
           completionAngle: 180,
           leanAngle: 30,
         ),
@@ -156,16 +160,21 @@ void main() {
         'length', () async {
       // Hinged at the top, the page is 300 logical pixels long.
       const page = Size(200, 300);
-      Future<Drawn> drawn(int segments) => Drawn.of(
-        PageTurnPainter(
-          image: testImage,
-          progress: 0.4,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.top,
-          style: PageTurnStyle(segments: segments),
-        ),
-        page,
-      );
+      Future<Drawn> drawn(int segments) {
+        final style = PageTurnStyle(segments: segments);
+        return Drawn.of(
+          PageTurnPainter(
+            image: testImage,
+            progress: 0.4,
+            direction: PageTurnDirection.forward,
+            edge: PageTurnEdge.top,
+            style: style,
+            shadowBlurs: PageTurnShadowBlurs(style),
+          ),
+          page,
+        );
+      }
+
       final inPixels = await drawn(300);
       expect((await drawn(500)).drawsAs(inPixels), isTrue);
       expect((await drawn(299)).drawsAs(inPixels), isFalse);
@@ -181,18 +190,22 @@ void main() {
         double progress, {
         double curlIntensity = 1,
         double completionAngle = PageTurnInputs.standardCompletionAngle,
-      }) => PageTurnPainter(
-        image: testImage,
-        progress: progress,
-        direction: PageTurnDirection.forward,
-        edge: PageTurnEdge.left,
-        style: PageTurnStyle(
+      }) {
+        final style = PageTurnStyle(
           shadowOpacity: 0,
           segments: 150,
           curlIntensity: curlIntensity,
-        ),
-        completionAngle: completionAngle,
-      );
+        );
+        return PageTurnPainter(
+          image: testImage,
+          progress: progress,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.left,
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
+          completionAngle: completionAngle,
+        );
+      }
 
       /// Across the middle of the page, from the hinge's far side to the free
       /// edge: each logical pixel's colour where it is drawn, or null.
@@ -318,6 +331,7 @@ void main() {
             direction: PageTurnDirection.forward,
             edge: PageTurnEdge.left,
             style: style,
+            shadowBlurs: PageTurnShadowBlurs(style),
             completionAngle: 180,
             fingerStart: fingerStart,
           ),
@@ -392,13 +406,15 @@ void main() {
             for (final fingerStart in [0.3, 0.5, 0.8]) {
               for (final progress in [0.02, 0.3, 0.6]) {
                 final recorder = ui.PictureRecorder();
+                final style = PageTurnStyle(segments: segments);
                 expect(
                   () => PageTurnPainter(
                     image: testImage,
                     progress: progress,
                     direction: PageTurnDirection.forward,
                     edge: edge,
-                    style: PageTurnStyle(segments: segments),
+                    style: style,
+                    shadowBlurs: PageTurnShadowBlurs(style),
                     fingerStart: fingerStart,
                     fingerAcross: fingerAcross,
                     leanAngle: leanAngle,
@@ -422,21 +438,22 @@ void main() {
       // indices reach, and so has its shadow on the stack, so each is drawn
       // in several draws, each index checked to fit.
       final recorder = ui.PictureRecorder();
-      expect(
-        () => PageTurnPainter(
+      expect(() {
+        const style = PageTurnStyle(segments: 200);
+        return PageTurnPainter(
           image: testImage,
           backImage: testImage,
           progress: 0.2,
           direction: PageTurnDirection.forward,
           edge: PageTurnEdge.left,
-          style: const PageTurnStyle(segments: 200),
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
           completionAngle: 360,
           fingerStart: 0.3,
           fingerAcross: 0.8,
           leanAngle: 30,
-        ).paint(Canvas(recorder), const Size(200, 8000)),
-        returnsNormally,
-      );
+        ).paint(Canvas(recorder), const Size(200, 8000));
+      }, returnsNormally);
       recorder.endRecording().dispose();
     });
 
@@ -473,6 +490,7 @@ void main() {
                 direction: PageTurnDirection.forward,
                 edge: edge,
                 style: const PageTurnStyle(),
+                shadowBlurs: PageTurnShadowBlurs(const PageTurnStyle()),
                 completionAngle: 300,
                 fingerStart: 0.3,
                 fingerAcross: across,
@@ -502,20 +520,25 @@ void main() {
       const page = Size(317, 377);
       for (final segments in [1, 2, 3, 5, 100]) {
         for (final progress in [0.2, 0.5, 0.9]) {
-          Future<Drawn> drawn(double leanAngle) => Drawn.of(
-            PageTurnPainter(
-              image: testImage,
-              progress: progress,
-              direction: PageTurnDirection.forward,
-              edge: PageTurnEdge.left,
-              style: PageTurnStyle(segments: segments),
-              completionAngle: 300,
-              fingerStart: 0.3,
-              fingerAcross: 0.2,
-              leanAngle: leanAngle,
-            ),
-            page,
-          );
+          Future<Drawn> drawn(double leanAngle) {
+            final style = PageTurnStyle(segments: segments);
+            return Drawn.of(
+              PageTurnPainter(
+                image: testImage,
+                progress: progress,
+                direction: PageTurnDirection.forward,
+                edge: PageTurnEdge.left,
+                style: style,
+                shadowBlurs: PageTurnShadowBlurs(style),
+                completionAngle: 300,
+                fingerStart: 0.3,
+                fingerAcross: 0.2,
+                leanAngle: leanAngle,
+              ),
+              page,
+            );
+          }
+
           final straight = await drawn(0);
           for (final leanAngle in [
             double.minPositive,
@@ -553,18 +576,23 @@ void main() {
           (180.0, 25.0, 0.7, 0.7),
           (300.0, -40.0, 0.8, 0.3),
         ]) {
-          PageTurnPainter painter(ui.Image? backImage) => PageTurnPainter(
-            image: front,
-            backImage: backImage,
-            progress: progress,
-            direction: PageTurnDirection.forward,
-            edge: PageTurnEdge.left,
-            style: PageTurnStyle(backgroundColor: background),
-            completionAngle: angle,
-            fingerStart: 0.3,
-            fingerAcross: fingerAcross,
-            leanAngle: leanAngle,
-          );
+          PageTurnPainter painter(ui.Image? backImage) {
+            final style = PageTurnStyle(backgroundColor: background);
+            return PageTurnPainter(
+              image: front,
+              backImage: backImage,
+              progress: progress,
+              direction: PageTurnDirection.forward,
+              edge: PageTurnEdge.left,
+              style: style,
+              shadowBlurs: PageTurnShadowBlurs(style),
+              completionAngle: angle,
+              fingerStart: 0.3,
+              fingerAcross: fingerAcross,
+              leanAngle: leanAngle,
+            );
+          }
+
           final withImage = await Drawn.of(painter(back), page);
           final plain = await Drawn.of(painter(null), page);
           expect(
@@ -584,15 +612,23 @@ void main() {
       for (final colour in const [Color(0x80406080), Color(0x00000000)]) {
         final back = await plainImage(colour);
         addTearDown(back.dispose);
-        PageTurnPainter painter(ui.Image? backImage) => PageTurnPainter(
-          image: front,
-          backImage: backImage,
-          progress: 0.62,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.left,
-          completionAngle: 180,
-          style: PageTurnStyle(backgroundColor: colour, shadowBlurRadius: 0),
-        );
+        PageTurnPainter painter(ui.Image? backImage) {
+          final style = PageTurnStyle(
+            backgroundColor: colour,
+            shadowBlurRadius: 0,
+          );
+          return PageTurnPainter(
+            image: front,
+            backImage: backImage,
+            progress: 0.62,
+            direction: PageTurnDirection.forward,
+            edge: PageTurnEdge.left,
+            completionAngle: 180,
+            style: style,
+            shadowBlurs: PageTurnShadowBlurs(style),
+          );
+        }
+
         final plain = await Drawn.of(painter(null), page);
         final explicit = await Drawn.of(painter(back), page);
         expect(plain.pixelsUnlike(explicit, within: 2), 0, reason: '$colour');
@@ -635,15 +671,19 @@ void main() {
         PageTurnDirection direction = PageTurnDirection.forward,
         double completionAngle = PageTurnInputs.standardCompletionAngle,
         ui.Image? backImage,
-      }) => PageTurnPainter(
-        image: frontImage,
-        backImage: backImage,
-        progress: progress,
-        direction: direction,
-        edge: edge,
-        style: const PageTurnStyle(shadowOpacity: 0, segments: 150),
-        completionAngle: completionAngle,
-      );
+      }) {
+        const style = PageTurnStyle(shadowOpacity: 0, segments: 150);
+        return PageTurnPainter(
+          image: frontImage,
+          backImage: backImage,
+          progress: progress,
+          direction: direction,
+          edge: edge,
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
+          completionAngle: completionAngle,
+        );
+      }
 
       /// Expects [drawn] to show an image in four [quarters] laid flat over
       /// the page-sized place from ([left], [top]), the right way round: each
@@ -819,17 +859,19 @@ void main() {
               PageTurnEdge.bottom => (0.0, page.height, 3),
             };
             for (final (direction, progress) in ends) {
+              const style = PageTurnStyle(
+                shadowOpacity: 0,
+                segments: 150,
+                backgroundColor: Colors.amber,
+              );
               final drawn = await Drawn.of(
                 PageTurnPainter(
                   image: front,
                   progress: progress,
                   direction: direction,
                   edge: edge,
-                  style: const PageTurnStyle(
-                    shadowOpacity: 0,
-                    segments: 150,
-                    backgroundColor: Colors.amber,
-                  ),
+                  style: style,
+                  shadowBlurs: PageTurnShadowBlurs(style),
                   completionAngle: 180,
                 ),
                 page,

@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:page_turn_animation/page_turn_animation.dart';
+import 'package:page_turn_animation/src/page_turn_constants.dart';
 import 'package:page_turn_animation/src/page_turn_lean.dart';
 import 'package:page_turn_animation/src/page_turn_painter.dart';
 
@@ -24,6 +25,17 @@ import 'drawing_support.dart';
   fingerStart: fingerStart,
   strips: strips,
 );
+
+/// How many of [heights] the shadow of paper reaching from a surface up to
+/// [top] above it is drawn at: those up to the first the paper does not
+/// pass, as paper casts its shadow at the heights either side of it.
+int heightsReached(Float64List heights, double top) {
+  var reached = 1;
+  while (reached < heights.length && heights[reached - 1] < top) {
+    reached++;
+  }
+  return reached;
+}
 
 /// Slice [j]'s corners on the flat page, in order round it.
 List<(double, double)> sliceCorners(LeanSlices slices, int j) {
@@ -136,14 +148,35 @@ class ShadowsOf extends CustomPainter {
   bool shouldRepaint(ShadowsOf oldDelegate) => true;
 }
 
+/// Paints the shadows [painter] casts without the page, as [ShadowsOf] does,
+/// but unblurred: of each surface's draws, one for each height the shadow
+/// is blurred at, only those whose blur [keeps] takes (null for the sharp
+/// draw), each drawn without its blur.
+class UnblurredShadowsOf extends CustomPainter {
+  UnblurredShadowsOf(this.painter, {required this.keeps});
+
+  final PageTurnPainter painter;
+  final bool Function(ui.ImageFilter? blur) keeps;
+
+  @override
+  void paint(Canvas canvas, Size size) =>
+      painter.paint(_InsideSaves(canvas, keeps: keeps), size);
+
+  @override
+  bool shouldRepaint(UnblurredShadowsOf oldDelegate) => true;
+}
+
 /// Passes on to [_canvas] what a [PageTurnPainter] draws inside a save: each
 /// surface's shadow, clipped to the surface. The page is drawn outside any,
 /// which this relies on: a page drawn inside a save would show here, and
-/// fail the shadow tests.
+/// fail the shadow tests. With [keeps], only the draws whose blur it takes
+/// are passed on, each without its blur: the paint keeps its image and how
+/// it is added to the layer, all a shadow's draw has besides its blur.
 class _InsideSaves implements Canvas {
-  _InsideSaves(this._canvas);
+  _InsideSaves(this._canvas, {this.keeps});
 
   final Canvas _canvas;
+  final bool Function(ui.ImageFilter? blur)? keeps;
   var _saves = 0;
 
   @override
@@ -177,7 +210,19 @@ class _InsideSaves implements Canvas {
 
   @override
   void drawVertices(ui.Vertices vertices, BlendMode blendMode, Paint paint) {
-    if (_saves > 0) _canvas.drawVertices(vertices, blendMode, paint);
+    if (_saves == 0) return;
+    final keeps = this.keeps;
+    if (keeps == null) {
+      _canvas.drawVertices(vertices, blendMode, paint);
+    } else if (keeps(paint.imageFilter)) {
+      _canvas.drawVertices(
+        vertices,
+        blendMode,
+        Paint()
+          ..shader = paint.shader
+          ..blendMode = paint.blendMode,
+      );
+    }
   }
 
   @override
@@ -349,6 +394,11 @@ void main() {
       white.dispose();
       red.dispose();
     });
+    const style = PageTurnStyle(
+      segments: strips,
+      shadowOpacity: opacity,
+      lampDistanceFromPage: height,
+    );
     final drawn = await Drawn.of(
       PageTurnPainter(
         image: white,
@@ -356,11 +406,8 @@ void main() {
         progress: progress,
         direction: PageTurnDirection.forward,
         edge: PageTurnEdge.left,
-        style: const PageTurnStyle(
-          segments: strips,
-          shadowOpacity: opacity,
-          lampDistanceFromPage: height,
-        ),
+        style: style,
+        shadowBlurs: PageTurnShadowBlurs(style),
         completionAngle: 180,
       ),
       page,
@@ -399,6 +446,7 @@ void main() {
     const page = Size(600, 300), progress = 0.16, strips = 100;
     final white = await plainImage(Colors.white);
     addTearDown(white.dispose);
+    const style = PageTurnStyle(segments: strips);
     final drawn = await Drawn.of(
       PageTurnPainter(
         image: white,
@@ -406,7 +454,8 @@ void main() {
         progress: progress,
         direction: PageTurnDirection.forward,
         edge: PageTurnEdge.left,
-        style: const PageTurnStyle(segments: strips),
+        style: style,
+        shadowBlurs: PageTurnShadowBlurs(style),
         completionAngle: 180,
         fingerStart: 0.5,
       ),
@@ -451,12 +500,14 @@ void main() {
       const page = Size(800, 300);
       final plain = await plainImage(Colors.white);
       final recorder = ui.PictureRecorder();
+      const style = PageTurnStyle(segments: 100);
       PageTurnPainter(
         image: plain,
         progress: 0.57,
         direction: PageTurnDirection.forward,
         edge: PageTurnEdge.left,
-        style: const PageTurnStyle(segments: 100),
+        style: style,
+        shadowBlurs: PageTurnShadowBlurs(style),
       ).paint(Canvas(recorder)..translate(page.width, 0), page);
       final drawn = await recordedImage(
         recorder,
@@ -503,16 +554,20 @@ void main() {
   test('the shadow and the shading leave out the shadow colour\'s alpha: a '
       'translucent colour draws as the opaque one', () async {
     final image = await plainImage(Colors.white);
-    Future<List<double>> drawn(Color shadowColor) => drawnOnWhite(
-      PageTurnPainter(
-        image: image,
-        progress: 0.3,
-        direction: PageTurnDirection.forward,
-        edge: PageTurnEdge.left,
-        style: PageTurnStyle(shadowColor: shadowColor),
-      ),
-      const Size(300, 200),
-    );
+    Future<List<double>> drawn(Color shadowColor) {
+      final style = PageTurnStyle(shadowColor: shadowColor);
+      return drawnOnWhite(
+        PageTurnPainter(
+          image: image,
+          progress: 0.3,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.left,
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
+        ),
+        const Size(300, 200),
+      );
+    }
 
     expect(
       await drawn(Colors.blue.withValues(alpha: 0.25)),
@@ -541,21 +596,24 @@ void main() {
       (0.5, 30.0),
       (0.7, 0.0),
     ]) {
-      Future<({List<double> pixels, int width})> drawn(ui.Image image) =>
-          drawnInMargin(
-            PageTurnPainter(
-              image: image,
-              progress: progress,
-              direction: PageTurnDirection.forward,
-              edge: PageTurnEdge.left,
-              style: const PageTurnStyle(backgroundColor: Colors.grey),
-              completionAngle: 180,
-              leanAngle: leanAngle,
-              fingerAcross: 0,
-            ),
-            page,
-            margin,
-          );
+      Future<({List<double> pixels, int width})> drawn(ui.Image image) {
+        const style = PageTurnStyle(backgroundColor: Colors.grey);
+        return drawnInMargin(
+          PageTurnPainter(
+            image: image,
+            progress: progress,
+            direction: PageTurnDirection.forward,
+            edge: PageTurnEdge.left,
+            style: style,
+            shadowBlurs: PageTurnShadowBlurs(style),
+            completionAngle: 180,
+            leanAngle: leanAngle,
+            fingerAcross: 0,
+          ),
+          page,
+          margin,
+        );
+      }
 
       final reason = 'leaned $leanAngle° at $progress';
       final (:pixels, :width) = await drawn(opaque);
@@ -577,13 +635,17 @@ void main() {
 
   test('at an opacity of 0 nothing but the page is drawn', () async {
     final image = await plainImage(Colors.white);
-    PageTurnPainter painter(double opacity) => PageTurnPainter(
-      image: image,
-      progress: 0.3,
-      direction: PageTurnDirection.forward,
-      edge: PageTurnEdge.left,
-      style: PageTurnStyle(shadowOpacity: opacity, segments: 100),
-    );
+    PageTurnPainter painter(double opacity) {
+      final style = PageTurnStyle(shadowOpacity: opacity, segments: 100);
+      return PageTurnPainter(
+        image: image,
+        progress: 0.3,
+        direction: PageTurnDirection.forward,
+        edge: PageTurnEdge.left,
+        style: style,
+        shadowBlurs: PageTurnShadowBlurs(style),
+      );
+    }
 
     // Only the page: its image laid over its triangles, and on its plain
     // reverse the plain colour where the image has paper.
@@ -598,27 +660,36 @@ void main() {
     });
 
     // With shadows: first the shadow on the stack, clipped to the stack's
-    // rectangle: the triangles cast, kept where the image has paper, in a
-    // layer drawn blurred at the shadow's opacity, 60% of the style's. Then
-    // the same page in as many drawings, each with its shading's colours
-    // over its image where the image has paper, or on the plain reverse the
-    // shaded colours there.
+    // rectangle, in a layer drawn in the shadow's colour at its opacity, 60%
+    // of the style's, wherever the draws in it cover: the triangles cast,
+    // kept where the image has paper, in a draw for each height the shadow
+    // is blurred at, each added to the others'. Then the same page in as
+    // many drawings, each with its shading's colours over its image where
+    // the image has paper, or on the plain reverse the shaded colours there.
+    final shadowed = painter(0.9);
     final withShadows = TestRecordingCanvas();
-    painter(0.9).paint(withShadows, const Size(300, 200));
+    shadowed.paint(withShadows, const Size(300, 200));
     final calls = [for (final call in withShadows.invocations) call.invocation];
-    expect(calls.take(6).map((call) => call.memberName), [
-      #save,
-      #clipRect,
-      #saveLayer,
-      #drawVertices,
-      #restore,
-      #restore,
-    ]);
+    final names = calls.map((call) => call.memberName);
+    expect(names.take(3), [#save, #clipRect, #saveLayer]);
+    final draws = names
+        .skip(3)
+        .takeWhile((name) => name == #drawVertices)
+        .length;
+    expect(draws, shadowed.shadowBlurs.heights.length);
+    expect(names.skip(3 + draws).take(2), [#restore, #restore]);
     final layer = calls[2].positionalArguments[1] as Paint;
-    expect(layer.imageFilter, isNotNull);
+    expect(layer.imageFilter, isNull);
+    expect(
+      layer.colorFilter,
+      const ColorFilter.mode(Colors.black, BlendMode.srcIn),
+    );
     expect(layer.color.a, closeTo(0.9 * 0.6, 1e-6));
-    expect(calls[3].positionalArguments[1], BlendMode.dstIn);
-    final page = calls.skip(6).toList();
+    for (final call in calls.skip(3).take(draws)) {
+      expect(call.positionalArguments[1], BlendMode.dstIn);
+      expect((call.positionalArguments[2] as Paint).blendMode, BlendMode.plus);
+    }
+    final page = calls.skip(5 + draws).toList();
     expect(page, hasLength(drawn.length));
     for (final call in page) {
       expect(call.memberName, #drawVertices);
@@ -630,46 +701,349 @@ void main() {
     image.dispose();
   });
 
-  test(
-    'the shadow on each surface is drawn once for each side\'s image it '
-    'takes, however the sides facing the lamp take turns over the page',
-    () async {
-      final front = await plainImage(Colors.white);
-      final back = await plainImage(Colors.black);
+  test('the shadow on each surface is drawn once for each side\'s image it '
+      'takes at each height it is blurred at, however the sides facing the '
+      'lamp take turns over the page', () async {
+    final front = await plainImage(Colors.white);
+    final back = await plainImage(Colors.black);
+    for (final radius in const [0.0, 20.0]) {
       var bothSides = false;
       for (var step = 1; step < 20; step++) {
         final canvas = TestRecordingCanvas();
+        final style = PageTurnStyle(shadowBlurRadius: radius);
         PageTurnPainter(
           image: front,
           backImage: back,
           progress: step / 20,
           direction: PageTurnDirection.forward,
           edge: PageTurnEdge.left,
-          style: const PageTurnStyle(),
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
           leanAngle: 30,
           fingerAcross: 0.3,
         ).paint(canvas, const Size(400, 560));
-        // A surface's shadow is the drawing in its layer: the image each draw
-        // takes is its paint's shader.
-        List<Object?>? layer;
+        // A surface's shadow is the drawing in its layer: the image each
+        // draw takes is its paint's shader, and the height its blur.
+        List<(Shader?, ui.ImageFilter?)>? layer;
+        final reason = 'radius $radius, step $step';
         for (final call in canvas.invocations.map((call) => call.invocation)) {
           switch (call.memberName) {
             case #saveLayer:
               layer = [];
             case #drawVertices when layer != null:
-              layer.add((call.positionalArguments[2] as Paint).shader);
+              final paper = call.positionalArguments[2] as Paint;
+              layer.add((paper.shader, paper.imageFilter));
             case #restore when layer != null:
-              expect(layer.toSet(), hasLength(layer.length), reason: '$step');
-              if (layer.length == 2) bothSides = true;
+              expect(layer.toSet(), hasLength(layer.length), reason: reason);
+              final images = {for (final (image, _) in layer) image};
+              if (images.length == 2) bothSides = true;
               layer = null;
           }
         }
       }
-      expect(bothSides, isTrue);
-      front.dispose();
-      back.dispose();
+      expect(bothSides, isTrue, reason: 'radius $radius');
+    }
+    front.dispose();
+    back.dispose();
+  });
+
+  test('the shadow is blurred at heights a step apart, from a page length up, '
+      'blurred by the radius\'s sigma as a BoxShadow of the radius is, down to '
+      'the lowest blurred by at least the least blur, and drawn sharp at the '
+      'surface; drawn at more than one, its draws add up and it takes the '
+      'shadow\'s colour', () {
+    // A radius too small to blur the paper a page length up by the least
+    // blur, as 0 is, leaves the surface alone, drawn as sheets of paper
+    // cover.
+    for (final radius in const [0.0, 0.5, 0.8, 1.0, 2.0, 20.0, 60.0]) {
+      final reason = 'radius $radius';
+      final style = PageTurnStyle(
+        shadowBlurRadius: radius,
+        shadowColor: const Color(0x80336699),
+      );
+      final PageTurnShadowBlurs(:heights, :papers, :layer) =
+          PageTurnShadowBlurs(style);
+      expect(heights.first, 0, reason: reason);
+      expect(papers, hasLength(heights.length), reason: reason);
+      expect(papers.first.imageFilter, isNull, reason: reason);
+      expect(layer.imageFilter, isNull, reason: reason);
+      final sigma = Shadow.convertRadiusToSigma(radius);
+      if (sigma < PageTurnConstants.leastShadowBlur) {
+        expect(heights, [0], reason: reason);
+        expect(papers.single.blendMode, BlendMode.srcOver, reason: reason);
+        expect(layer.colorFilter, isNull, reason: reason);
+        continue;
+      }
+      expect(
+        layer.colorFilter,
+        const ColorFilter.mode(Color(0xFF336699), BlendMode.srcIn),
+        reason: reason,
+      );
+      expect(heights.last, 1, reason: reason);
+      for (var j = 0; j < heights.length; j++) {
+        expect(papers[j].blendMode, BlendMode.plus, reason: reason);
+        if (j == 0) continue;
+        expect(
+          papers[j].imageFilter,
+          ui.ImageFilter.blur(
+            sigmaX: heights[j] * sigma,
+            sigmaY: heights[j] * sigma,
+          ),
+          reason: reason,
+        );
+        if (j > 1) {
+          expect(
+            heights[j] / heights[j - 1],
+            PageTurnConstants.shadowBlurStep,
+            reason: reason,
+          );
+        }
+      }
+      expect(
+        heights[1] * sigma,
+        greaterThanOrEqualTo(PageTurnConstants.leastShadowBlur),
+        reason: reason,
+      );
+      expect(
+        heights[1] / PageTurnConstants.shadowBlurStep * sigma,
+        lessThan(PageTurnConstants.leastShadowBlur),
+        reason: reason,
+      );
+    }
+  });
+
+  test(
+    'the shadow is drawn at each height it is blurred at, with that '
+    'height\'s paint; at the surface alone, it is drawn once, sharp',
+    () async {
+      // Most of the way up, the paper casting the shadow spans every height,
+      // and each height has a draw of its own, and the layer is drawn with the
+      // layer paint at the shadow's opacity.
+      final image = await plainImage(Colors.white);
+      addTearDown(image.dispose);
+      for (final radius in const [0.0, 0.5, 2.0, 20.0, 60.0]) {
+        final reason = 'radius $radius';
+        final style = PageTurnStyle(shadowBlurRadius: radius);
+        final blurs = PageTurnShadowBlurs(style);
+        final canvas = TestRecordingCanvas();
+        PageTurnPainter(
+          image: image,
+          progress: 0.3,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.left,
+          style: style,
+          shadowBlurs: blurs,
+        ).paint(canvas, const Size(300, 200));
+        final calls = [for (final call in canvas.invocations) call.invocation];
+        expect(calls[2].memberName, #saveLayer, reason: reason);
+        final layer = calls[2].positionalArguments[1] as Paint;
+        expect(
+          layer.colorFilter,
+          same(blurs.layer.colorFilter),
+          reason: reason,
+        );
+        expect(layer.color.a, closeTo(0.9 * 0.6, 1e-6), reason: reason);
+        final draws = calls
+            .skip(3)
+            .takeWhile((call) => call.memberName == #drawVertices);
+        expect(
+          [
+            for (final call in draws)
+              if (call.positionalArguments[2] case final Paint paper)
+                (paper.imageFilter, paper.blendMode),
+          ],
+          [
+            for (final paper in blurs.papers)
+              (paper.imageFilter, paper.blendMode),
+          ],
+          reason: reason,
+        );
+      }
     },
   );
+
+  test('nothing is drawn at a height no paper reaches: early in a turn, the '
+      'shadow is drawn only at the heights up to the first the paper does not '
+      'pass', () async {
+    final image = await plainImage(Colors.white);
+    addTearDown(image.dispose);
+    final PageTurnShadowBlurs(:heights, :papers) = PageTurnShadowBlurs(
+      const PageTurnStyle(),
+    );
+    var reachedFewer = false;
+    for (final progress in const [0.002, 0.02, 0.05, 0.1, 0.2]) {
+      final reason = 'at $progress';
+      // The paper's top is the free edge.
+      final highest = sideView(
+        progress,
+        completionAngle: 180,
+      ).z.reduce(math.max);
+      final reached = heightsReached(heights, highest);
+      reachedFewer = reachedFewer || reached < heights.length;
+      final canvas = TestRecordingCanvas();
+      const style = PageTurnStyle();
+      PageTurnPainter(
+        image: image,
+        progress: progress,
+        direction: PageTurnDirection.forward,
+        edge: PageTurnEdge.left,
+        style: style,
+        shadowBlurs: PageTurnShadowBlurs(style),
+        completionAngle: 180,
+      ).paint(canvas, const Size(300, 200));
+      final calls = [for (final call in canvas.invocations) call.invocation];
+      expect(calls[2].memberName, #saveLayer, reason: reason);
+      final draws = calls
+          .skip(3)
+          .takeWhile((call) => call.memberName == #drawVertices);
+      expect(
+        [
+          for (final call in draws)
+            (call.positionalArguments[2] as Paint).imageFilter,
+        ],
+        [for (final paper in papers.take(reached)) paper.imageFilter],
+        reason: reason,
+      );
+    }
+    expect(reachedFewer, isTrue);
+  });
+
+  test('the shadow on the surface the page lands on is drawn at the heights '
+      'the paper reaches above that surface', () async {
+    // Late in a turn the paper over the landing surface lies close above
+    // it. Turned past flat, the landing surface falls away from the hinge
+    // under the stack's top, so the paper's height above it is not its
+    // height above the stack's top.
+    final image = await plainImage(Colors.white);
+    addTearDown(image.dispose);
+    const style = PageTurnStyle();
+    final PageTurnShadowBlurs(:heights, :papers) = PageTurnShadowBlurs(style);
+    final lamp = style.lampDistanceFromPage;
+    const reach = PageTurnConstants.shadowReach;
+    var unlikeTheStack = false;
+    for (final angle in const [180.0, 200.0, 225.0, 250.0]) {
+      final radians = angle * math.pi / 180;
+      final (sin, cos) = (math.sin(radians), math.cos(radians));
+      for (final progress in const [0.7, 0.8, 0.9]) {
+        final reason = '$angle° at $progress';
+        // The paper casting a shadow on the landing surface: beyond the
+        // hinge, and within the lamp's reach over the surface, as the
+        // painter keeps it ((cy, cz, c), where cy·y + cz·z + c is at least
+        // 0). Its highest above the surface, and above the stack's top, is
+        // at an end of a strip's part kept.
+        final (:y, :z, directions: _) = sideView(
+          progress,
+          completionAngle: angle,
+        );
+        final bounds = [
+          (-1.0, 0.0, 0.0),
+          (lamp - reach * sin, reach * cos, -lamp * reach * cos),
+        ];
+        var (top, up) = (0.0, 0.0);
+        for (var k = 1; k < y.length; k++) {
+          var (from, to) = (0.0, 1.0);
+          for (final (cy, cz, c) in bounds) {
+            final start = cy * y[k - 1] + cz * z[k - 1] + c;
+            final end = cy * y[k] + cz * z[k] + c;
+            if (start < 0) from = math.max(from, start / (start - end));
+            if (end < 0) to = math.min(to, start / (start - end));
+          }
+          for (final f in [from, to]) {
+            if (from > to) break;
+            final (atY, atZ) = (
+              y[k - 1] + f * (y[k] - y[k - 1]),
+              z[k - 1] + f * (z[k] - z[k - 1]),
+            );
+            top = math.max(top, sin * atY - cos * atZ);
+            up = math.max(up, atZ);
+          }
+        }
+        final reached = heightsReached(heights, top);
+        unlikeTheStack =
+            unlikeTheStack || heightsReached(heights, up) != reached;
+        final canvas = TestRecordingCanvas();
+        PageTurnPainter(
+          image: image,
+          progress: progress,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.left,
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
+          completionAngle: angle,
+        ).paint(canvas, const Size(300, 200));
+        // The landing surface's layer: clipped to its outline, a path.
+        final calls = [for (final call in canvas.invocations) call.invocation];
+        final clip = calls.indexWhere((call) => call.memberName == #clipPath);
+        expect(clip, isNonNegative, reason: reason);
+        expect(calls[clip + 1].memberName, #saveLayer, reason: reason);
+        final draws = calls
+            .skip(clip + 2)
+            .takeWhile((call) => call.memberName == #drawVertices);
+        expect(
+          [
+            for (final call in draws)
+              (call.positionalArguments[2] as Paint).imageFilter,
+          ],
+          [for (final paper in papers.take(reached)) paper.imageFilter],
+          reason: reason,
+        );
+      }
+    }
+    expect(unlikeTheStack, isTrue);
+  });
+
+  test('the heights and paints of the shadow are kept for a blur radius and '
+      'shadow colour: a style that differs in neither gets the same ones '
+      'and draws with them as with its own, and a painter is not given those '
+      'of another blur radius or shadow colour', () async {
+    final image = await plainImage(Colors.white);
+    addTearDown(image.dispose);
+    PageTurnPainter painter(PageTurnStyle style, PageTurnShadowBlurs blurs) =>
+        PageTurnPainter(
+          image: image,
+          progress: 0.3,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.left,
+          style: style,
+          shadowBlurs: blurs,
+        );
+    const style = PageTurnStyle(shadowColor: Color(0xFF203040));
+    final blurs = PageTurnShadowBlurs.of(style);
+    for (final alike in const [
+      PageTurnStyle(shadowColor: Color(0xFF203040), shadowOpacity: 0.4),
+      PageTurnStyle(shadowColor: Color(0xFF203040), shadowOpacity: 0),
+      PageTurnStyle(
+        shadowColor: Color(0xFF203040),
+        backgroundColor: Colors.amber,
+        segments: 20,
+      ),
+    ]) {
+      expect(blurs.isFor(alike), isTrue, reason: '$alike');
+      expect(PageTurnShadowBlurs.of(alike), same(blurs), reason: '$alike');
+      expect(
+        await drawnOnWhite(
+          ShadowsOf(painter(alike, blurs)),
+          const Size(300, 200),
+        ),
+        await drawnOnWhite(
+          ShadowsOf(painter(alike, PageTurnShadowBlurs(alike))),
+          const Size(300, 200),
+        ),
+        reason: '$alike',
+      );
+    }
+    for (final other in const [
+      PageTurnStyle(shadowColor: Color(0xFF203040), shadowBlurRadius: 0),
+      PageTurnStyle(shadowColor: Color(0xFF336699)),
+    ]) {
+      expect(blurs.isFor(other), isFalse, reason: '$other');
+      expect(() => painter(other, blurs), throwsAssertionError);
+      final made = PageTurnShadowBlurs.of(other);
+      expect(made, isNot(same(blurs)), reason: '$other');
+      expect(made.isFor(other), isTrue, reason: '$other');
+      expect(PageTurnShadowBlurs.of(other), same(made), reason: '$other');
+    }
+  });
 
   test('paper lying on a surface casts no shadow on it: before the turn and '
       'once the page has landed, nothing but the page is drawn', () async {
@@ -688,6 +1062,7 @@ void main() {
             direction: direction,
             edge: PageTurnEdge.left,
             style: const PageTurnStyle(),
+            shadowBlurs: PageTurnShadowBlurs(const PageTurnStyle()),
             completionAngle: angle,
             leanAngle: leanAngle,
             fingerAcross: 0,
@@ -726,18 +1101,22 @@ void main() {
       (360.0, 30.0, 0.6, false),
     ]) {
       // The page in [paper] on both sides, with shadows at [opacity].
-      PageTurnPainter painter(ui.Image paper, double opacity) =>
-          PageTurnPainter(
-            image: paper,
-            backImage: paper,
-            progress: progress,
-            direction: PageTurnDirection.forward,
-            edge: PageTurnEdge.left,
-            style: PageTurnStyle(shadowOpacity: opacity),
-            completionAngle: angle,
-            leanAngle: leanAngle,
-            fingerAcross: 0,
-          );
+      PageTurnPainter painter(ui.Image paper, double opacity) {
+        final style = PageTurnStyle(shadowOpacity: opacity);
+        return PageTurnPainter(
+          image: paper,
+          backImage: paper,
+          progress: progress,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.left,
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
+          completionAngle: angle,
+          leanAngle: leanAngle,
+          fingerAcross: 0,
+        );
+      }
+
       final covered = footprint(
         (await drawnInMargin(painter(black, 0), page, margin)).pixels,
         (2 * length + 2 * margin).toInt(),
@@ -856,23 +1235,27 @@ void main() {
       (2.0, -30.0, 0.5, 0.0, 0.62),
     ]) {
       // The page in [paper] on both sides, with shadows at [opacity].
-      PageTurnPainter painter(List<ui.Image> paper, double opacity) =>
-          PageTurnPainter(
-            image: paper.first,
-            backImage: paper.last,
-            progress: progress,
-            direction: PageTurnDirection.forward,
-            edge: PageTurnEdge.left,
-            style: PageTurnStyle(
-              shadowOpacity: opacity,
-              shadowBlurRadius: 0,
-              lampDistanceFromPage: lamp,
-            ),
-            completionAngle: 180,
-            fingerStart: fingerStart,
-            leanAngle: leanAngle,
-            fingerAcross: fingerAcross,
-          );
+      PageTurnPainter painter(List<ui.Image> paper, double opacity) {
+        final style = PageTurnStyle(
+          shadowOpacity: opacity,
+          shadowBlurRadius: 0,
+          lampDistanceFromPage: lamp,
+        );
+        return PageTurnPainter(
+          image: paper.first,
+          backImage: paper.last,
+          progress: progress,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.left,
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
+          completionAngle: 180,
+          fingerStart: fingerStart,
+          leanAngle: leanAngle,
+          fingerAcross: fingerAcross,
+        );
+      }
+
       final covered = footprint(
         await drawnOnWhite(painter(black, 0), page),
         2 * length.toInt(),
@@ -1014,6 +1397,7 @@ void main() {
       (0.4, false, true),
     ]) {
       for (final beyondPage in const [false, true]) {
+        final style = PageTurnStyle(shadowBeyondPage: beyondPage);
         final (:pixels, :width) = await drawnInMargin(
           ShadowsOf(
             PageTurnPainter(
@@ -1021,7 +1405,8 @@ void main() {
               progress: progress,
               direction: PageTurnDirection.forward,
               edge: PageTurnEdge.left,
-              style: PageTurnStyle(shadowBeyondPage: beyondPage),
+              style: style,
+              shadowBlurs: PageTurnShadowBlurs(style),
               completionAngle: 180,
             ),
           ),
@@ -1079,6 +1464,7 @@ void main() {
       directions: sideView(progress, completionAngle: 180).directions,
       width: width,
     );
+    const style = PageTurnStyle(shadowBlurRadius: 0);
     final pixels = await drawnOnWhite(
       ShadowsOf(
         PageTurnPainter(
@@ -1086,7 +1472,8 @@ void main() {
           progress: progress,
           direction: PageTurnDirection.forward,
           edge: PageTurnEdge.left,
-          style: const PageTurnStyle(shadowBlurRadius: 0),
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
           completionAngle: 180,
         ),
       ),
@@ -1140,6 +1527,7 @@ void main() {
     addTearDown(image.dispose);
     final counts = <int>{};
     for (final progress in const [0.35, 0.62]) {
+      const style = PageTurnStyle(shadowBlurRadius: 0);
       final pixels = await drawnOnWhite(
         ShadowsOf(
           PageTurnPainter(
@@ -1147,7 +1535,8 @@ void main() {
             progress: progress,
             direction: PageTurnDirection.forward,
             edge: PageTurnEdge.left,
-            style: const PageTurnStyle(shadowBlurRadius: 0),
+            style: style,
+            shadowBlurs: PageTurnShadowBlurs(style),
             completionAngle: 180,
           ),
         ),
@@ -1247,6 +1636,10 @@ void main() {
           cast.inflate(2),
           reason: reason,
         );
+        const style = PageTurnStyle(
+          shadowBlurRadius: 0,
+          lampDistanceFromPage: lamp,
+        );
         final drawn = await Drawn.of(
           ShadowsOf(
             PageTurnPainter(
@@ -1254,10 +1647,8 @@ void main() {
               progress: progress,
               direction: PageTurnDirection.forward,
               edge: edge,
-              style: const PageTurnStyle(
-                shadowBlurRadius: 0,
-                lampDistanceFromPage: lamp,
-              ),
+              style: style,
+              shadowBlurs: PageTurnShadowBlurs(style),
               completionAngle: 180,
               leanAngle: leanAngle,
               fingerAcross: fingerAcross,
@@ -1288,69 +1679,295 @@ void main() {
     }
   });
 
-  test('the shadow under the page is softened as a BoxShadow of the blur '
-      'radius is', () async {
-    // A straight turn's shadow on the stack ends in a straight line across
-    // the page; blurred, its darkness falls across that line as a Gaussian
-    // edge does, 50% on it and from 90% to 10% over 2.563 sigmas.
-    const page = Size(534, 540);
-    const length = 534.0, width = 540 / 534;
+  test('the shadow under the page is softened as a BoxShadow is, by about the '
+      'blur radius\'s sigma times the height of the paper casting it: the '
+      'higher the paper, the softer its shadow', () async {
+    // Early in a straight turn, the shadow on the stack ends in a straight
+    // line across the page, cast by the page's free edge, the end of its
+    // last strip; blurred, its darkness falls across that line as a Gaussian
+    // edge does, 50% on it and from 90% to 10% over 2.563 sigmas: the blur
+    // radius's sigma times the height, in page lengths, of the paper's last
+    // strip, midway between its ends. About so: half the darkness falls
+    // within a pixel and a tenth of the edge's width of the line, and the
+    // width is within a pixel and a fifth of 2.563 sigmas. The renderer's
+    // blur of a straight edge is itself up to about a tenth wider or
+    // narrower than a Gaussian's; the paper's shadow is drawn at the two
+    // heights it is blurred at either side of it, each with its own blur,
+    // and the two together spread the edge up to about 6% more or less than
+    // the paper's own height's blur would, as it is nearer the one or the
+    // other; and the paper casting the edge is not all at its last strip's
+    // middle height. The free edge is nearly a quarter of a page length up a
+    // tenth of the way into the turn, over a third at 15% and two thirds at
+    // a quarter, and its shadow's edge is wider as it rises. A blur by the
+    // whole radius would be wider still.
+    const page = Size(534, 540), margin = 60.0;
     // The shadow is its colour at 60% of the opacity.
     const darkness = 0.9 * 0.6;
+    final lamp = const PageTurnStyle().lampDistanceFromPage;
     final white = await plainImage(Colors.white);
-    final slices = LeanSlices(
-      leanAngle: 0,
-      fingerAcross: 0.5,
-      fingerStart: 0,
-      directions: sideView(0.3, completionAngle: 180).directions,
-      width: width,
-    );
-    final end = castInRow(
-      slices,
-      2,
-      width / 2,
-    ).map((c) => c.$2).reduce(math.max);
-    for (final radius in const [10.0, 20.0]) {
-      final pixels = await drawnOnWhite(
-        PageTurnPainter(
-          image: white,
-          progress: 0.3,
-          direction: PageTurnDirection.forward,
-          edge: PageTurnEdge.left,
-          style: PageTurnStyle(shadowBlurRadius: radius),
+    addTearDown(white.dispose);
+    for (final radius in const [10.0, 20.0, 40.0, 60.0]) {
+      final widths = <double>[];
+      for (final progress in const [0.1, 0.15, 0.25]) {
+        final reason = 'radius $radius at $progress';
+        final (:y, :z, directions: _) = sideView(
+          progress,
           completionAngle: 180,
+        );
+        final end = lamp * y.last / (lamp - z.last);
+        for (var k = 0; k < y.length; k++) {
+          expect(lamp * y[k] / (lamp - z[k]), lessThanOrEqualTo(end));
+        }
+        final strip = (z[z.length - 2] + z.last) / 2;
+        final style = PageTurnStyle(
+          shadowBlurRadius: radius,
+          shadowBeyondPage: true,
+        );
+        final (:pixels, :width) = await drawnInMargin(
+          ShadowsOf(
+            PageTurnPainter(
+              image: white,
+              progress: progress,
+              direction: PageTurnDirection.forward,
+              edge: PageTurnEdge.left,
+              style: style,
+              shadowBlurs: PageTurnShadowBlurs(style),
+              completionAngle: 180,
+            ),
+          ),
+          page,
+          margin,
+        );
+        // The share of the shadow's darkness [along] pixels from the hinge
+        // in the page's middle row, between the two pixels whose middles are
+        // either side of it.
+        final row = (margin + page.height / 2).toInt();
+        double shareAt(double along) {
+          final x = page.width + margin + along - 0.5;
+          final column = x.floor();
+          double at(int column) =>
+              (255 - pixels[row * width + column]) / (255 * darkness);
+          return at(column) + (x - column) * (at(column + 1) - at(column));
+        }
+
+        final edge = end * page.width;
+        // Where the share crosses [share] going from the edge [step] pixels
+        // at a time: between the two steps either side of it.
+        double crossing(double share, int step) {
+          var along = edge;
+          while ((shareAt(along + step) - share) * (shareAt(edge) - share) >
+              0) {
+            along += step;
+          }
+          final (from, to) = (shareAt(along), shareAt(along + step));
+          return along + step * (from - share) / (from - to);
+        }
+
+        final expected = 2.563 * strip * Shadow.convertRadiusToSigma(radius);
+        final measured = crossing(0.1, 1) - crossing(0.9, -1);
+        final half = crossing(0.5, shareAt(edge) > 0.5 ? 1 : -1);
+        expect(half, closeTo(edge, 1 + 0.1 * measured), reason: reason);
+        expect(measured, closeTo(expected, 1 + 0.2 * expected), reason: reason);
+        widths.add(measured);
+      }
+      expect(widths.last, greaterThan(1.4 * widths.first), reason: '$radius');
+    }
+  });
+
+  test('paper between two heights the shadow is blurred at casts its shadow '
+      'at both, the more at the nearer, and the shares add up to the sharp '
+      'shadow', () async {
+    // A quarter of the way into a straight turn, the paper rises from the
+    // hinge to the free edge, two thirds of a page length up, and its
+    // shadow on the stack runs along the page's middle row from the hinge
+    // to the free edge's cast, each point the cast of paper higher than the
+    // last. Drawn unblurred, the draw for each height the shadow is blurred
+    // at, and the sharp draw for the surface, covers the cast of paper at
+    // its height fully, less the nearer the paper is to the heights either
+    // side, and none of paper at or past them. All of them together,
+    // unblurred, draw the sharp shadow.
+    const page = Size(534, 540);
+    const length = 534.0;
+    // The shadow is its colour at 60% of the opacity.
+    const darkness = 0.9 * 0.6;
+    final lamp = const PageTurnStyle().lampDistanceFromPage;
+    final white = await plainImage(Colors.white);
+    addTearDown(white.dispose);
+    final (:y, :z, directions: _) = sideView(0.25, completionAngle: 180);
+    final casts = [
+      for (var k = 0; k < y.length; k++) lamp * y[k] / (lamp - z[k]),
+    ];
+    for (var k = 1; k < casts.length; k++) {
+      expect(casts[k], greaterThan(casts[k - 1]));
+    }
+    // The height of the paper whose shadow falls [along] page lengths from
+    // the hinge.
+    double heightAt(double along) {
+      var k = 0;
+      while (casts[k + 1] < along) {
+        k++;
+      }
+      final f = (along - casts[k]) / (casts[k + 1] - casts[k]);
+      return z[k] + f * (z[k + 1] - z[k]);
+    }
+
+    final PageTurnShadowBlurs(:heights, :papers) = PageTurnShadowBlurs(
+      const PageTurnStyle(shadowBlurRadius: 20),
+    );
+    expect(heights.length, greaterThan(2));
+    expect(z.reduce(math.max), greaterThan(heights[heights.length - 2]));
+    // How much of the shadow of paper at height [h] the draw for height [j]
+    // takes.
+    double share(int j, double h) {
+      if (j > 0 && h < heights[j]) {
+        return math.max(0, h - heights[j - 1]) / (heights[j] - heights[j - 1]);
+      }
+      if (j + 1 < heights.length && h > heights[j]) {
+        return math.max(0, heights[j + 1] - h) / (heights[j + 1] - heights[j]);
+      }
+      return 1;
+    }
+
+    PageTurnPainter painter(double radius) {
+      final style = PageTurnStyle(shadowBlurRadius: radius);
+      return PageTurnPainter(
+        image: white,
+        progress: 0.25,
+        direction: PageTurnDirection.forward,
+        edge: PageTurnEdge.left,
+        style: style,
+        shadowBlurs: PageTurnShadowBlurs(style),
+        completionAngle: 180,
+      );
+    }
+
+    final row = page.height.toInt() ~/ 2;
+    for (var j = 0; j < heights.length; j++) {
+      final pixels = await drawnOnWhite(
+        UnblurredShadowsOf(
+          painter(20),
+          keeps: (blur) => blur == papers[j].imageFilter,
         ),
         page,
       );
-      final row = page.height.toInt() ~/ 2;
-      double shareAt(double along) {
-        final column = (length + along).round();
-        return (255 - pixels[row * 2 * length.toInt() + column]) /
+      // Each pixel of the row whose middle is between the casts of the
+      // paper's first and last strips.
+      for (var column = 0; column < length; column++) {
+        final along = (column + 0.5) / length;
+        if (along < casts[1] || along > casts[casts.length - 2]) continue;
+        final drawn =
+            (255 - pixels[row * 2 * length.toInt() + length.toInt() + column]) /
             (255 * darkness);
+        expect(
+          drawn,
+          closeTo(share(j, heightAt(along)), 0.03),
+          reason: 'height ${heights[j]}, $along from the hinge',
+        );
       }
-
-      final sigma = Shadow.convertRadiusToSigma(radius);
-      final edge = end * length;
-      expect(shareAt(edge), closeTo(0.5, 0.06), reason: 'radius $radius');
-      var ninety = edge, ten = edge;
-      while (shareAt(ninety) < 0.9) {
-        ninety--;
-      }
-      while (shareAt(ten) > 0.1) {
-        ten++;
-      }
-      expect(ten - ninety, closeTo(2.563 * sigma, 2), reason: 'radius $radius');
     }
-    white.dispose();
+    final together = await drawnOnWhite(
+      UnblurredShadowsOf(painter(20), keeps: (_) => true),
+      page,
+    );
+    final sharp = await drawnOnWhite(ShadowsOf(painter(0)), page);
+    var unlike = 0.0;
+    for (var k = 0; k < sharp.length; k++) {
+      unlike = math.max(unlike, (together[k] - sharp[k]).abs());
+    }
+    expect(unlike, lessThanOrEqualTo(1));
   });
 
-  test('blur softens the shadow of paper near the surface: lighter than the '
-      'sharp shadow, and fading toward its edges', () async {
+  test('paper crossing heights the shadow is blurred at is cut at each: drawn '
+      'in one strip, a flat sheet from the hinge to the free edge, it casts '
+      'its shadow at each height it passes in full where it is at that '
+      'height, and none at the heights either side; and nowhere at a height '
+      'but where paper between the heights either side of it casts', () async {
+    // A quarter of the way into a straight turn, the one strip rises from
+    // the hinge to the free edge, two thirds of a page length up, past every
+    // height but a page length. Paper casts its shadow at the two heights
+    // either side of it, all of it at a height it is at, so the strip is cut
+    // at each: cast whole between two heights, it would cast at those two
+    // alone.
+    const page = Size(534, 540);
+    const length = 534.0;
+    // The shadow is its colour at 60% of the opacity.
+    const darkness = 0.9 * 0.6;
+    final lamp = const PageTurnStyle().lampDistanceFromPage;
+    final white = await plainImage(Colors.white);
+    addTearDown(white.dispose);
+    const style = PageTurnStyle(segments: 1);
+    final PageTurnShadowBlurs(:heights, :papers) = PageTurnShadowBlurs(style);
+    final (:y, :z, directions: _) = sideView(
+      0.25,
+      completionAngle: 180,
+      strips: 1,
+    );
+    final painter = PageTurnPainter(
+      image: white,
+      progress: 0.25,
+      direction: PageTurnDirection.forward,
+      edge: PageTurnEdge.left,
+      style: style,
+      shadowBlurs: PageTurnShadowBlurs(style),
+      completionAngle: 180,
+    );
+    // Each height's draw, unblurred.
+    final drawn = [
+      for (final paper in papers)
+        await drawnOnWhite(
+          UnblurredShadowsOf(
+            painter,
+            keeps: (blur) => blur == paper.imageFilter,
+          ),
+          page,
+        ),
+    ];
+    final row = page.height.toInt() ~/ 2;
+    // Where in the page's middle row the paper at a height casts its shadow.
+    double castAt(double height) =>
+        length * (1 + lamp * height / z.last * y.last / (lamp - height));
+    var passed = 0;
+    for (var j = 1; j < heights.length && heights[j] < z.last; j++) {
+      passed++;
+      final pixel = row * 2 * length.toInt() + castAt(heights[j]).floor();
+      for (final k in [j - 1, j, j + 1]) {
+        if (k == heights.length) continue;
+        expect(
+          (255 - drawn[k][pixel]) / (255 * darkness),
+          closeTo(k == j ? 1 : 0, 0.05),
+          reason: 'the draw at ${heights[k]} where ${heights[j]} casts',
+        );
+      }
+    }
+    expect(passed, greaterThan(1));
+    // From the hinge to where the free edge casts, the draw at each height
+    // is clear but where the paper casting is between the heights either
+    // side of it, or a pixel from there.
+    final (hinge, edge) = (castAt(0), castAt(z.last));
+    for (var j = 0; j < heights.length; j++) {
+      final from = j == 0 ? hinge : castAt(heights[j - 1]);
+      final to = j + 1 < heights.length && heights[j + 1] < z.last
+          ? castAt(heights[j + 1])
+          : edge;
+      for (var x = hinge.floor(); x <= edge.ceil(); x++) {
+        if (x >= from - 1 && x <= to + 1) continue;
+        expect(
+          drawn[j][row * 2 * length.toInt() + x],
+          255,
+          reason: 'the draw at ${heights[j]}, ${x - length} pixels on',
+        );
+      }
+    }
+  });
+
+  test('blur softens the shadow of paper near the surface toward its edges, '
+      'and leaves it as dark as the sharp shadow inside', () async {
     const page = Size(40, 120);
     final image = await plainImage(Colors.white);
     addTearDown(image.dispose);
     final shadows = <({double darkest, double lightest})>[];
     for (final radius in const [0.0, 40.0]) {
+      final style = PageTurnStyle(shadowBlurRadius: radius);
       final pixels = await drawnOnWhite(
         ShadowsOf(
           PageTurnPainter(
@@ -1358,7 +1975,8 @@ void main() {
             progress: 0.2,
             direction: PageTurnDirection.forward,
             edge: PageTurnEdge.left,
-            style: PageTurnStyle(shadowBlurRadius: radius),
+            style: style,
+            shadowBlurs: PageTurnShadowBlurs(style),
             completionAngle: 180,
           ),
         ),
@@ -1372,8 +1990,49 @@ void main() {
     }
     final [sharp, blurred] = shadows;
     expect(sharp.lightest, sharp.darkest);
-    expect(blurred.darkest, greaterThan(sharp.darkest));
+    expect(blurred.darkest, closeTo(sharp.darkest, 1));
     expect(blurred.lightest, greaterThan(blurred.darkest));
+  });
+
+  test('a barely lifted page casts no shadow beside the hinge, even with the '
+      'shadow allowed beyond the page', () async {
+    // Lifted a hair, the paper by the hinge is barely above the stack, and
+    // its shadow, blurred by the radius's sigma times that height, lies
+    // under it: beside the page's sides near the hinge, nothing past the
+    // pixel next to them is darkened.
+    const page = Size(300, 360), margin = 60.0;
+    final image = await plainImage(Colors.white);
+    addTearDown(image.dispose);
+    for (final progress in const [0.002, 0.01, 0.05]) {
+      const style = PageTurnStyle(shadowBeyondPage: true);
+      final (:pixels, :width) = await drawnInMargin(
+        ShadowsOf(
+          PageTurnPainter(
+            image: image,
+            progress: progress,
+            direction: PageTurnDirection.forward,
+            edge: PageTurnEdge.left,
+            style: style,
+            shadowBlurs: PageTurnShadowBlurs(style),
+            completionAngle: 360,
+          ),
+        ),
+        page,
+        margin,
+      );
+      expect(pixels.reduce(math.min), lessThan(255), reason: '$progress');
+      final hinge = (page.width + margin).toInt();
+      for (var row = 0; row < pixels.length ~/ width; row++) {
+        if (row >= margin - 1 && row <= margin + page.height) continue;
+        for (var column = hinge; column < hinge + page.width ~/ 4; column++) {
+          expect(
+            pixels[row * width + column],
+            255,
+            reason: 'at $progress, ($column, $row)',
+          );
+        }
+      }
+    }
   });
 
   test('where paper lies over paper, its shadow is drawn once: nothing is '
@@ -1391,13 +2050,15 @@ void main() {
       (270.0, -45.0, 0.65),
       (360.0, -45.0, 0.6),
     ]) {
+      const style = PageTurnStyle(shadowOpacity: 0.5, segments: 100);
       final pixels = await drawnOnWhite(
         PageTurnPainter(
           image: image,
           progress: progress,
           direction: PageTurnDirection.forward,
           edge: PageTurnEdge.left,
-          style: const PageTurnStyle(shadowOpacity: 0.5, segments: 100),
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
           completionAngle: completionAngle,
           leanAngle: leanAngle,
           fingerAcross: 0,
@@ -1432,6 +2093,7 @@ void main() {
           direction: PageTurnDirection.forward,
           edge: PageTurnEdge.left,
           style: const PageTurnStyle(),
+          shadowBlurs: PageTurnShadowBlurs(const PageTurnStyle()),
           completionAngle: 180,
           leanAngle: leanAngle,
           fingerAcross: 0,

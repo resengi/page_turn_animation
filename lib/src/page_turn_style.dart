@@ -54,14 +54,24 @@ class PageTurnStyle {
   /// [shadowColor] at 60% of this opacity where opaque paper casts it, and
   /// lighter where the side of the page facing the lamp is partly
   /// see-through; its shading is never darker than [shadowColor] at 60% of
-  /// it. At 0 the shadows are not worked out at all.
+  /// it. At 0 the shadows are not worked out in any frame.
   ///
   /// Defaults to 0.9.
   final double shadowOpacity;
 
-  /// How soft the page's shadow on the surfaces under it is, in logical
-  /// pixels: it is blurred by this radius, as a [BoxShadow] with this blur
-  /// radius is. At 0 it is sharp. Must be finite and at least 0.
+  /// How soft the page's shadow on the surfaces under it is, in logical pixels:
+  /// paper a page length (the page's length from the hinge to its free edge)
+  /// above the surface casts its shadow blurred as a [BoxShadow] with this blur
+  /// radius is, and lower paper's shadow less, in proportion to its height:
+  /// sharp where the paper meets the surface and softer the higher the paper
+  /// is. The shadow is blurred at a page length up and at heights each half the
+  /// one above, down to the lowest blurred by at least 1 logical pixel (as a
+  /// sigma); paper between two of them casts its shadow at both, the more at
+  /// the nearer, and paper below the lowest casts it both there and sharp. The
+  /// shadow softens as the radius grows, and a larger radius adds lower
+  /// heights, at each of which it changes a little at once. A radius under
+  /// about 0.866, too small to blur even paper a page length up by 1 pixel,
+  /// draws it sharp, as 0 does. Must be finite and at least 0.
   ///
   /// Defaults to 20.0.
   final double shadowBlurRadius;

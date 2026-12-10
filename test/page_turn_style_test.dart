@@ -104,6 +104,7 @@ void main() {
             'shadowBlurRadius',
             PageTurnStyle(shadowBlurRadius: double.infinity),
           ),
+          ('shadowBlurRadius', PageTurnStyle(shadowBlurRadius: double.nan)),
           ('lampDistanceFromPage', PageTurnStyle(lampDistanceFromPage: 1)),
           ('lampDistanceFromPage', PageTurnStyle(lampDistanceFromPage: -2)),
           (
@@ -166,36 +167,57 @@ void main() {
           'PageTurnAnimation, a PageTurnView and a PageTurnDragProgress', (
         tester,
       ) async {
-        const style = PageTurnStyle(shadowBlurRadius: double.infinity);
         final image = await tester.runAsync(() => plainImage(Colors.white));
         addTearDown(image!.dispose);
 
-        expect(
-          () => PageTurnDragProgress(pageLength: 600, style: style),
-          throwsA(_names('shadowBlurRadius')),
-        );
-
-        await tester.pumpWidget(
-          PageTurnAnimation(
-            image: image,
-            animation: const AlwaysStoppedAnimation(0.5),
-            direction: PageTurnDirection.forward,
-            style: style,
+        for (final (setting, style) in const [
+          (
+            'shadowBlurRadius',
+            PageTurnStyle(shadowBlurRadius: double.infinity),
           ),
-        );
-        expect(tester.takeException(), _names('shadowBlurRadius'));
-
-        await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: PageTurnView.builder(
-              itemCount: 2,
-              itemBuilder: (context, index) => const SizedBox.expand(),
-              style: style,
+          ('shadowBlurRadius', PageTurnStyle(shadowBlurRadius: double.nan)),
+          // A shadow colour that cannot be drawn does not hide the setting.
+          (
+            'segments',
+            PageTurnStyle(
+              segments: 0,
+              shadowColor: Color.from(
+                alpha: 1,
+                red: double.nan,
+                green: 0,
+                blue: 0,
+              ),
             ),
           ),
-        );
-        expect(tester.takeException(), _names('shadowBlurRadius'));
+        ]) {
+          expect(
+            () => PageTurnDragProgress(pageLength: 600, style: style),
+            throwsA(_names(setting)),
+            reason: '$style',
+          );
+
+          await tester.pumpWidget(
+            PageTurnAnimation(
+              image: image,
+              animation: const AlwaysStoppedAnimation(0.5),
+              direction: PageTurnDirection.forward,
+              style: style,
+            ),
+          );
+          expect(tester.takeException(), _names(setting), reason: '$style');
+
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: PageTurnView.builder(
+                itemCount: 2,
+                itemBuilder: (context, index) => const SizedBox.expand(),
+                style: style,
+              ),
+            ),
+          );
+          expect(tester.takeException(), _names(setting), reason: '$style');
+        }
       });
     });
 

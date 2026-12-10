@@ -224,13 +224,15 @@ void main() {
       (300.0, 1.0, 0.3, -60.0, 0.2),
       (330.0, 4.0, 0.05, -90.0, 0.0),
     ]) {
+      final style = PageTurnStyle(shadowOpacity: 0, curlIntensity: curl);
       final painter = PageTurnPainter(
         image: front,
         backImage: back,
         progress: 0.75,
         direction: PageTurnDirection.forward,
         edge: PageTurnEdge.left,
-        style: PageTurnStyle(shadowOpacity: 0, curlIntensity: curl),
+        style: style,
+        shadowBlurs: PageTurnShadowBlurs(style),
         completionAngle: angle,
         fingerStart: fingerStart,
         fingerAcross: fingerAcross,
@@ -269,13 +271,15 @@ void main() {
         contains(true),
         reason: 'lean $leanAngle',
       );
+      const style = PageTurnStyle(shadowOpacity: 0);
       final painter = PageTurnPainter(
         image: front,
         backImage: back,
         progress: 0.2,
         direction: PageTurnDirection.forward,
         edge: PageTurnEdge.left,
-        style: const PageTurnStyle(shadowOpacity: 0),
+        style: style,
+        shadowBlurs: PageTurnShadowBlurs(style),
         completionAngle: 180,
         fingerStart: 0.3,
         fingerAcross: fingerAcross,
@@ -321,19 +325,23 @@ void main() {
         fingerStart: 0.3,
         progress: progress,
       );
-      PageTurnPainter painter(ui.Image image, double shadowOpacity) =>
-          PageTurnPainter(
-            image: image,
-            backImage: image,
-            progress: progress,
-            direction: PageTurnDirection.forward,
-            edge: PageTurnEdge.left,
-            style: PageTurnStyle(shadowOpacity: shadowOpacity),
-            completionAngle: 180,
-            fingerStart: 0.3,
-            fingerAcross: fingerAcross,
-            leanAngle: leanAngle,
-          );
+      PageTurnPainter painter(ui.Image image, double shadowOpacity) {
+        final style = PageTurnStyle(shadowOpacity: shadowOpacity);
+        return PageTurnPainter(
+          image: image,
+          backImage: image,
+          progress: progress,
+          direction: PageTurnDirection.forward,
+          edge: PageTurnEdge.left,
+          style: style,
+          shadowBlurs: PageTurnShadowBlurs(style),
+          completionAngle: 180,
+          fingerStart: 0.3,
+          fingerAcross: fingerAcross,
+          leanAngle: leanAngle,
+        );
+      }
+
       final shaded = await Drawn.of(painter(white, 0.9), page);
       final placed = await Drawn.of(painter(where, 0), page);
 
@@ -559,6 +567,7 @@ void main() {
     ) async {
       for (final (leanAngle, fingerAcross, fingerStart, completion, progress)
           in turns) {
+        const style = PageTurnStyle(shadowOpacity: opacity);
         final drawn = await Drawn.of(
           PageTurnPainter(
             image: white,
@@ -566,7 +575,8 @@ void main() {
             progress: progress,
             direction: PageTurnDirection.forward,
             edge: PageTurnEdge.right,
-            style: const PageTurnStyle(shadowOpacity: opacity),
+            style: style,
+            shadowBlurs: PageTurnShadowBlurs(style),
             completionAngle: completion,
             fingerStart: fingerStart,
             fingerAcross: fingerAcross,
@@ -805,6 +815,7 @@ class _Turn {
     direction: PageTurnDirection.forward,
     edge: edge,
     style: _style,
+    shadowBlurs: PageTurnShadowBlurs(_style),
     completionAngle: completionAngle,
     fingerStart: fingerStart,
     fingerAcross: fingerAcross,

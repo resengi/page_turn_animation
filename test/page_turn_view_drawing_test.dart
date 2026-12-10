@@ -483,6 +483,39 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('a held page\'s shadow is redrawn as soft as a blur radius the '
+        'view is given makes it', (tester) async {
+      const style = PageTurnStyle(shadowBlurRadius: 0);
+      final styledFromStart = await heldPixels(
+        tester,
+        view(style: style),
+        nearTheRight,
+        const Offset(-300, 0),
+      );
+      final key = GlobalKey();
+      await tester.pumpWidget(RepaintBoundary(key: key, child: view()));
+      final (gesture, time) = await pull(
+        tester,
+        nearTheRight,
+        const Offset(-300, 0),
+      );
+      final unstyled = await pixelsOf(tester, key);
+
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: view(style: style),
+        ),
+      );
+
+      final restyled = await pixelsOf(tester, key);
+      expect(restyled, isNot(equals(unstyled)));
+      expect(restyled, equals(styledFromStart));
+
+      await gesture.up(timeStamp: time + atRest);
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('a turning sheet\'s plain paper, in an outline or filling '
         'its box, is redrawn in a background colour the view is given', (
       tester,

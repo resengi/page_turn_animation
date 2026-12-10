@@ -276,4 +276,19 @@ abstract final class PageTurnConstants {
   /// shadow on it: paper nearer lies on it, and rounding could otherwise cast
   /// its shadow under itself.
   static const double shadowTouchTolerance = 1e-9;
+
+  /// How many times higher each height the page's shadow is blurred at is
+  /// than the one below it, up to a page length: paper between two of these
+  /// heights casts its shadow at both, the more at the nearer. A smaller
+  /// step blurs each bit of paper's shadow closer to its own height's blur,
+  /// at the cost of more blurs. Must be more than 1.
+  static const double shadowBlurStep = 2;
+
+  /// The least blur, as a sigma in logical pixels, the page's shadow is
+  /// drawn with: the lowest height it is blurred at is the lowest whose blur,
+  /// `PageTurnStyle.shadowBlurRadius`'s sigma times the height in page
+  /// lengths, is at least this. Paper below that height casts its shadow both
+  /// sharp and at that height, the more sharp the lower it is, and a radius
+  /// whose sigma is under this draws the shadow sharp. Must be more than 0.
+  static const double leastShadowBlur = 1;
 }
