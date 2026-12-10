@@ -1438,6 +1438,7 @@ class _RenderSides extends RenderBox
   }) : _turn = turn,
        _edge = edge,
        _style = style,
+       _shadowBlurs = PageTurnShadowBlurs.of(style),
        _semantics = semantics,
        _devicePixelRatio = devicePixelRatio;
 
@@ -1470,12 +1471,21 @@ class _RenderSides extends RenderBox
 
   PageTurnStyle _style;
 
+  /// The heights the turning sheet's shadow is blurred at in the style and
+  /// the paints it is drawn with, got with the style and kept while they are
+  /// for it, so that a turn does not make the heights and their blurs unless
+  /// the style's blur radius or shadow colour changes during it.
+  PageTurnShadowBlurs _shadowBlurs;
+
   set style(PageTurnStyle value) {
     if (value == _style) return;
     if (_picturesHoldPaper && value.backgroundColor != _style.backgroundColor) {
       _dropPictures();
     }
     _style = value;
+    if (!_shadowBlurs.isFor(value)) {
+      _shadowBlurs = PageTurnShadowBlurs.of(value);
+    }
     markNeedsPaint();
   }
 
@@ -1709,6 +1719,7 @@ class _RenderSides extends RenderBox
       fingerAcross: drag?.fingerAcross ?? PageTurnInputs.standardFingerAcross,
       leanAngle: turn.leanAngleAt(progress.value),
       style: _style,
+      shadowBlurs: _shadowBlurs,
     ).paint(context.canvas, face.size);
     context.canvas.restore();
   }

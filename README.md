@@ -759,7 +759,7 @@ PageTurnAnimation(
 | `backgroundColor` | `Color` | `Colors.white` | Color of the page's back when there is no `backImage` |
 | `shadowColor` | `Color` | `Colors.black` | Color of the page's shadow and shading; its alpha is not used |
 | `shadowOpacity` | `double` | `0.9` | How dark the shadow and shading are, from 0 (off) to 1 (the darkest: `shadowColor` at 60% opacity) |
-| `shadowBlurRadius` | `double` | `20.0` | How soft the shadow is, in logical pixels: the blur radius of the shadow under the page (finite, at least 0) |
+| `shadowBlurRadius` | `double` | `20.0` | How soft the shadow is, in logical pixels: the blur radius of the shadow of paper a page length above the surface under it; lower paper's shadow is blurred less, and is sharp where the paper meets the surface. Under about 0.866 the whole shadow is sharp (finite, at least 0) |
 | `shadowBeyondPage` | `bool` | `false` | Whether the shadow may fall up to a page length past the page's sides and far end |
 | `lampDistanceFromPage` | `double` | `2.0` | How far above the hinge the lamp is, in page lengths (finite, more than 1) |
 | `segments` | `int` | `100` | How many strips the curl is drawn in: more is smoother, fewer is faster (at least 1) |
@@ -771,10 +771,10 @@ A setting outside its range throws an `ArgumentError` where the style draws a tu
 
 The shadows are drawn as from a lamp along the hinge, `lampDistanceFromPage` page lengths above it; a page length is the page's length from the hinge to its free edge.
 
-- **The page's shadow** falls on the content beneath the page and on the surface the page lands on beyond the hinge (see [Choosing Where the Page Lands](#choosing-where-the-page-lands)): the paper cast down by the lamp, in one darkness where the paper is opaque, blurred by `shadowBlurRadius` like a `BoxShadow`. Each part of the page casts the coverage of its side facing the lamp, as the lamp sees the paper: where that side paints nothing, as outside rounded corners or in a hole, it contributes no shadow, and partly see-through paper contributes a lighter shadow. Blur softens the resulting coverage, and may spread it beyond its sharp outline. Paper lying on a receiving surface casts no shadow on itself. By default, the shadow stays within the page's own area, and beyond the hinge within a page length of it. With `shadowBeyondPage: true` it may also fall up to a page length past the sides of both and past the far end of the page's own area, as a shadow does on the table a page lies on: there it is drawn over what was painted before the page's widget and under what is painted after it, and a clip around the widget cuts it.
+- **The page's shadow** falls on the content beneath the page and on the surface the page lands on beyond the hinge (see [Choosing Where the Page Lands](#choosing-where-the-page-lands)): the paper cast down by the lamp, in one darkness where the paper is opaque, blurred like a `BoxShadow` of `shadowBlurRadius` where the paper is a page length above the surface, and less the lower it is, in proportion to its height: sharp where the paper meets the surface, and softer the higher the paper is. It is blurred at a few heights, each half the one above, down to the lowest blurred by at least 1 logical pixel (as a sigma); paper between two of them casts its shadow at both, the more at the nearer, and paper below the lowest casts it both there and sharp. Each part of the page casts the coverage of its side facing the lamp, as the lamp sees the paper: where that side paints nothing, as outside rounded corners or in a hole, it contributes no shadow, and partly see-through paper contributes a lighter shadow. Blur softens the resulting coverage, and may spread it beyond its sharp outline. Paper lying on a receiving surface casts no shadow on itself. By default, the shadow stays within the page's own area, and beyond the hinge within a page length of it. With `shadowBeyondPage: true` it may also fall up to a page length past the sides of both and past the far end of the page's own area, as a shadow does on the table a page lies on: there it is drawn over what was painted before the page's widget and under what is painted after it, and a clip around the widget cuts it.
 - **Shading**: paper turned away from the lamp is drawn darker than flat paper. Shading changes the colour of the paper without increasing its opacity.
 
-Both are drawn in `shadowColor`, whose alpha is not used: the shadow of opaque paper at 60% of `shadowOpacity`, and the shading at no more than that. A nearer lamp throws the shadow further out. `shadowOpacity: 0` turns the shadows off, and they are then not worked out at all.
+Both are drawn in `shadowColor`, whose alpha is not used: the shadow of opaque paper at 60% of `shadowOpacity`, and the shading at no more than that. A nearer lamp throws the shadow further out. `shadowOpacity: 0` turns the shadows off, and they are then not worked out in any frame.
 
 ```dart
 PageTurnStyle(
@@ -816,6 +816,7 @@ These are for `PageTurnAnimation`; `PageTurnView` captures its pages and drives 
 - Lower `segments` value (e.g., 50-80) for better performance on lower-end devices
 - A page much longer along its hinge than across, such as a wide strip turning over its long edge, costs the most when leaned, in proportion to `segments`: lower `segments` for it
 - Set `shadowOpacity: 0` to skip the shadows' work each frame
+- Each height the shadow is blurred at costs up to one more blurred draw per side of the page on each surface: 4 heights at the default `shadowBlurRadius` of 20, and about one more each time it doubles. Under about 0.866 the shadow is sharp and drawn without blurring
 - Avoid capturing images during animations
 - Consider caching captured images for repeated animations
 

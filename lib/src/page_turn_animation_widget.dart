@@ -171,6 +171,9 @@ class PageTurnAnimation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The heights the page's shadow is blurred at and the paints it is drawn
+    // with, got once here for all the frames the builder below builds.
+    final shadowBlurs = PageTurnShadowBlurs.of(style);
     return AnimatedBuilder(
       animation: animation,
       builder: (context, child) {
@@ -186,6 +189,7 @@ class PageTurnAnimation extends StatelessWidget {
             fingerAcross: fingerAcross,
             leanAngle: leanAngle,
             style: style,
+            shadowBlurs: shadowBlurs,
           ),
           size: Size.infinite,
         );

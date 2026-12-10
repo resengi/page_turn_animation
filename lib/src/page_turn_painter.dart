@@ -31,6 +31,7 @@ import 'page_turn_style.dart';
 
 part 'painter/book.dart';
 part 'painter/camera.dart';
+part 'painter/shadow_blurs.dart';
 part 'painter/slice_mesh.dart';
 part 'painter/triangles.dart';
 
@@ -82,6 +83,7 @@ class PageTurnPainter extends CustomPainter {
     required this.direction,
     required this.edge,
     required this.style,
+    required this.shadowBlurs,
     this.backImage,
     this.completionAngle = PageTurnInputs.standardCompletionAngle,
     this.fingerStart = PageTurnInputs.standardFingerStart,
@@ -95,6 +97,7 @@ class PageTurnPainter extends CustomPainter {
       leanAngle: leanAngle,
     );
     style.validate();
+    assert(shadowBlurs.isFor(style));
   }
 
   /// The image to render with the page turn effect.
@@ -126,6 +129,11 @@ class PageTurnPainter extends CustomPainter {
 
   /// Visual styling configuration for the animation.
   final PageTurnStyle style;
+
+  /// The heights the page's shadow is blurred at in [style] and the paints
+  /// it is drawn with, made for the style's blur radius and shadow colour
+  /// by whatever paints its frames ([PageTurnShadowBlurs.of]).
+  final PageTurnShadowBlurs shadowBlurs;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -578,8 +586,14 @@ class PageTurnPainter extends CustomPainter {
   /// that row, where its shadow folds over.
   ///
   /// Each surface's shadow is composited at full coverage in a layer of its
-  /// own, then drawn at the shadow's opacity and blurred by
-  /// [PageTurnStyle.shadowBlurRadius], clipped to the receiving surface.
+  /// own, then drawn at the shadow's opacity, clipped to the receiving
+  /// surface. Paper casts its shadow blurred by its height above the surface
+  /// ([PageTurnShadowBlurs]): the shadow is drawn at each height it is
+  /// blurred at, with that height's blur; paper is cut where it crosses one,
+  /// and paper between two of them casts its shadow at both, the more at the
+  /// nearer, the draws adding up to the layer's coverage. With no height
+  /// above the surface, as at a blur radius of 0, the paper is cast once,
+  /// sharp, and none of it is cut or shared.
   /// With [PageTurnStyle.shadowBeyondPage], the shadow can also fall as far
   /// again past the sides of both and the far end of the stack's top.
   void _paintSurfaceShadow(
@@ -595,11 +609,11 @@ class PageTurnPainter extends CustomPainter {
     final height = lamp.height;
 
     // The surfaces, each running (ey, ez) from the hinge: the stack's top, and
-    // the landing surface while the camera sees it beside the stack. The
-    // paper casting a shadow on each is kept between planes (cx, cy, cz, c),
-    // where cx·x + cy·y + cz·z + c is at least 0: its side of the hinge, at
-    // least the contact tolerance above it, and on the landing surface
-    // within its reach.
+    // the landing surface while the camera sees it beside the stack. A point
+    // (x, y, z) is riseY·y + riseZ·z above each. The paper casting a shadow
+    // on each is kept between planes (cx, cy, cz, c), where cx·x + cy·y +
+    // cz·z + c is at least 0: its side of the hinge, at least the contact
+    // tolerance above it, and on the landing surface within its reach.
     final angle = completionAngle * math.pi / 180;
     final cos = math.cos(angle), sin = math.sin(angle);
     final surfaces = [
@@ -607,6 +621,8 @@ class PageTurnPainter extends CustomPainter {
         ey: 1.0,
         ez: 0.0,
         onTop: true,
+        riseY: 0.0,
+        riseZ: 1.0,
         bounds: [(0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, -least)],
       ),
       if (PageTurnConstants.cameraDistance * cos <
@@ -615,6 +631,8 @@ class PageTurnPainter extends CustomPainter {
           ey: cos,
           ez: sin,
           onTop: false,
+          riseY: sin,
+          riseZ: -cos,
           bounds: [
             (0.0, -1.0, 0.0, 0.0),
             (0.0, sin, -cos, -least),
@@ -626,16 +644,12 @@ class PageTurnPainter extends CustomPainter {
     final colour = style.shadowColor.withValues(
       alpha: style.shadowOpacity * PageTurnConstants.surfaceShadowStrength,
     );
-    // What a surface's layer is drawn with: of a layer's colour only the
-    // opacity counts, and at a radius of 0 the layer has no blur, so the
-    // shadow is sharp.
-    final layer = Paint()..color = colour;
-    if (style.shadowBlurRadius > 0) {
-      final sigma = Shadow.convertRadiusToSigma(style.shadowBlurRadius);
-      layer.imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
-    }
+    // The shadow at each height is drawn with its paper paint, and each
+    // surface's layer with the layer paint, at the shadow's opacity: of a
+    // layer's colour only the opacity counts.
+    final PageTurnShadowBlurs(:heights, :papers, :layer) = shadowBlurs;
+    layer.color = colour;
     final laid = _laidImages(camera);
-    final papers = [for (final face in laid) Paint()..shader = face.shader];
     final (lyingX, lyingY, lyingZ) = (mesh.lyingX, mesh.lyingY, mesh.lyingZ);
     final triangles = mesh.lyingTriangles.list;
     final triangleFirst = mesh.lyingTriangleFirst;
@@ -646,19 +660,31 @@ class PageTurnPainter extends CustomPainter {
     var part = PageTurnPolygon();
     var into = PageTurnPolygon();
     final side = PageTurnPolygon();
-    // The shadows' triangles for one draw of each side's image, every corner
-    // a vertex of its own in the shadow's colour and a corner's spot in the
-    // image. Plain paper also takes the opacity of its colour. The layer
-    // takes their coverage alike in any order, so each image's triangles are
-    // drawn together.
-    final batches = [
-      for (final _ in laid)
-        PageTurnTriangles(Float64List(0), Float64List(0), 0),
-    ];
+    // And for cutting a polygon at the heights it crosses, made once one
+    // does: the piece below a height, and what is above it, in turn in two
+    // polygons.
+    late final piece = PageTurnPolygon();
+    late final above = PageTurnPolygon(), beyond = PageTurnPolygon();
+    // The shadows' triangles for one draw of each side's image at each
+    // height, made once paper casts there: every corner a vertex of its own
+    // in the shadow's colour and a corner's spot in the image. Plain paper
+    // also takes the opacity of its colour. The layer takes their coverage
+    // alike in any order, so each image's triangles at a height are drawn
+    // together.
+    final batches = List<PageTurnTriangles?>.filled(
+      laid.length * heights.length,
+      null,
+    );
+    PageTurnTriangles batchOf(int face, int at) =>
+        batches[face * heights.length + at] ??= PageTurnTriangles(
+          Float64List(0),
+          Float64List(0),
+          0,
+        );
     final opaque = colour.withValues(alpha: 1).toARGB32();
     final plain = colour.withValues(alpha: style.backgroundColor.a).toARGB32();
     final spot = Float32List(2);
-    for (final (:ey, :ez, :onTop, :bounds) in surfaces) {
+    for (final (:ey, :ez, :onTop, :riseY, :riseZ, :bounds) in surfaces) {
       // Where the camera sees the point [along] the surface from the hinge,
       // [across] the page.
       Offset seenOn(double across, double along) {
@@ -666,13 +692,18 @@ class PageTurnPainter extends CustomPainter {
         return Offset(seenX, seenY);
       }
 
+      // How far [polygon]'s corner [k] is above the surface.
+      double rise(PageTurnPolygon polygon, int k) =>
+          riseY * polygon.y(k) + riseZ * polygon.z(k);
+
       // The layer opens once there is something to draw, and each finished
       // batch is drawn into it and its vertices released.
       var opened = false;
-      // Draws the triangles of the image of side [face].
-      void take(int face) {
-        final batch = batches[face];
-        if (batch.isEmpty) return;
+      // Draws the triangles of the image of side [face] at height [at], with
+      // the height's blur.
+      void take(int face, int at) {
+        final batch = batches[face * heights.length + at];
+        if (batch == null || batch.isEmpty) return;
         if (!opened) {
           canvas.save();
           final beside = style.shadowBeyondPage ? reach : 0.0;
@@ -694,36 +725,96 @@ class PageTurnPainter extends CustomPainter {
           canvas.saveLayer(null, layer);
           opened = true;
         }
+        final paper = papers[at]..shader = laid[face].shader;
         final vertices = batch.vertices(coloured: true);
-        canvas.drawVertices(vertices, BlendMode.dstIn, papers[face]);
+        canvas.drawVertices(vertices, BlendMode.dstIn, paper);
+        // The paint is kept for frames to come, and the image is this
+        // frame's.
+        paper.shader = null;
         vertices.dispose();
         batch.clear();
       }
 
-      // Adds [polygon]'s corner [k] where the lamp casts it on the surface,
-      // in [ink], at its spot in the image of side [face].
-      void addCorner(PageTurnPolygon polygon, int k, int face, int ink) {
+      // How much of its [alpha] [polygon]'s corner [k], at or above height
+      // [at], casts at the next height up: the more the nearer it is to it,
+      // and none above the highest.
+      int upOf(PageTurnPolygon polygon, int k, int at, int alpha) {
+        if (at + 1 == heights.length) return 0;
+        final (bottom, top) = (heights[at], heights[at + 1]);
+        final share = (rise(polygon, k) - bottom) / (top - bottom);
+        return (alpha * share.clamp(0.0, 1.0)).round();
+      }
+
+      // Adds [polygon]'s corner [k], at or above height [at], where the lamp
+      // casts it on the surface, at its spot in the image of side [face], in
+      // [ink]: to [upper], the next height's triangles, with its share of
+      // the alpha there ([upOf]), and to [lower], the height's own, with the
+      // rest of it.
+      void addCorner(
+        PageTurnPolygon polygon,
+        int k,
+        int face,
+        int at,
+        int ink,
+        PageTurnTriangles lower,
+        PageTurnTriangles? upper,
+      ) {
         final seen = seenOn(
           polygon.x(k),
           lamp.fall(polygon.y(k), polygon.z(k), ey, ez),
         );
         _spotInto(laid[face], camera, polygon.a(k), polygon.s(k), spot, 0);
-        batches[face].add(seen.dx, seen.dy, ink, spot[0], spot[1]);
+        final (x, y, u, v) = (seen.dx, seen.dy, spot[0], spot[1]);
+        final up = upOf(polygon, k, at, ink >>> 24);
+        upper?.add(x, y, ink & 0xFFFFFF | up << 24, u, v);
+        lower.add(x, y, ink - (up << 24), u, v);
+      }
+
+      // Adds the shadow of the [polygon], which lies at or above height [at]
+      // and below the next, fanned from its first corner: at that height and,
+      // where there is one, the next ([addCorner]).
+      void cast(PageTurnPolygon polygon, int face, int at, int ink) {
+        if (polygon.length < 3) return;
+        final lower = batchOf(face, at);
+        final upper = at + 1 < heights.length ? batchOf(face, at + 1) : null;
+        for (var c = 1; c + 1 < polygon.length; c++) {
+          if (!lower.hasRoom(3)) take(face, at);
+          if (upper != null && !upper.hasRoom(3)) take(face, at + 1);
+          addCorner(polygon, 0, face, at, ink, lower, upper);
+          addCorner(polygon, c, face, at, ink, lower, upper);
+          addCorner(polygon, c + 1, face, at, ink, lower, upper);
+        }
       }
 
       // Adds the shadow of the [polygon], which is nowhere edge-on to the
-      // lamp, fanned from its first corner: the coverage of its paper's back
-      // where the lamp sees the back ([litBack]), and otherwise of its front.
+      // lamp: the coverage of its paper's back where the lamp sees the back
+      // ([litBack]), and otherwise of its front. Where there are heights above
+      // the surface, it is cast from the height under its lowest corner, in
+      // pieces cut at each height it crosses up to its highest.
       void add(PageTurnPolygon polygon, {required bool litBack}) {
         final face = litBack && backImage != null ? 1 : 0;
         final ink = litBack && backImage == null ? plain : opaque;
         if (polygon.length < 3 || (ink >>> 24) == 0) return;
-        for (var c = 1; c + 1 < polygon.length; c++) {
-          if (!batches[face].hasRoom(3)) take(face);
-          addCorner(polygon, 0, face, ink);
-          addCorner(polygon, c, face, ink);
-          addCorner(polygon, c + 1, face, ink);
+        var at = 0;
+        var rest = polygon;
+        if (heights.length > 1) {
+          var lowest = double.infinity, highest = double.negativeInfinity;
+          for (var k = 0; k < polygon.length; k++) {
+            final corner = rise(polygon, k);
+            lowest = math.min(lowest, corner);
+            highest = math.max(highest, corner);
+          }
+          while (at + 1 < heights.length && heights[at + 1] <= lowest) {
+            at++;
+          }
+          var spare = above;
+          while (at + 1 < heights.length && heights[at + 1] < highest) {
+            rest.cut((0, -riseY, -riseZ, heights[at + 1]), piece, spare);
+            cast(piece, face, at++, ink);
+            (rest, spare) = (spare, identical(spare, above) ? beyond : above);
+          }
         }
+        cast(rest, face, at, ink);
       }
 
       for (var i = 0; i < slices.n; i++) {
@@ -762,8 +853,10 @@ class PageTurnPainter extends CustomPainter {
         }
       }
 
-      for (var face = 0; face < batches.length; face++) {
-        take(face);
+      for (var face = 0; face < laid.length; face++) {
+        for (var at = 0; at < heights.length; at++) {
+          take(face, at);
+        }
       }
       if (opened) {
         canvas

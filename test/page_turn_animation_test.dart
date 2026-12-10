@@ -149,6 +149,47 @@ void main() {
       expect(painterOf(tester).style, same(customStyle));
     });
 
+    testWidgets('gives its painter the heights its style\'s shadow is blurred '
+        'at and the paints it is drawn with, got once for its blur radius and '
+        'shadow colour: the same for the frames it builds, for another of it, '
+        'as for the next turn, and for a style that differs in neither, and '
+        'new for one that does', (tester) async {
+      final controller = AnimationController(vsync: const TestVSync());
+      addTearDown(controller.dispose);
+      Widget animation(PageTurnStyle style) => PageTurnAnimation(
+        key: UniqueKey(),
+        image: testImage,
+        animation: controller,
+        direction: PageTurnDirection.forward,
+        style: style,
+      );
+      await tester.pumpWidget(animation(const PageTurnStyle()));
+      final blurs = painterOf(tester).shadowBlurs;
+      expect(blurs.isFor(const PageTurnStyle()), isTrue);
+
+      controller.value = 0.5;
+      await tester.pump();
+      expect(painterOf(tester).progress, 0.5);
+      expect(painterOf(tester).shadowBlurs, same(blurs));
+
+      for (final alike in const [
+        PageTurnStyle(),
+        PageTurnStyle(shadowOpacity: 0.4, backgroundColor: Colors.amber),
+        PageTurnStyle(shadowOpacity: 0),
+      ]) {
+        await tester.pumpWidget(animation(alike));
+        expect(painterOf(tester).shadowBlurs, same(blurs), reason: '$alike');
+      }
+
+      await tester.pumpWidget(
+        animation(const PageTurnStyle(shadowBlurRadius: 0)),
+      );
+      final sharp = painterOf(tester).shadowBlurs;
+      expect(sharp, isNot(same(blurs)));
+      expect(sharp.isFor(const PageTurnStyle(shadowBlurRadius: 0)), isTrue);
+      expect(sharp.heights, [0]);
+    });
+
     testWidgets('passes completionAngle and fingerStart to its painter', (
       tester,
     ) async {
