@@ -1,3 +1,7 @@
+## 1.1.1
+
+ - **FIX**: Minor adjustment to shadow blur ([#16](https://github.com/resengi/page_turn_animation/issues/16)). ([965766d8](https://github.com/resengi/page_turn_animation/commit/965766d8c15fc6bd5aaf5134f0d2e7864cb8fd62))
+
 ## 1.1.0
 
  - **FEAT**: Allowing different page shapes and extended shadows ([#15](https://github.com/resengi/page_turn_animation/issues/15)). ([e03bf4e3](https://github.com/resengi/page_turn_animation/commit/e03bf4e31c65c3ab5370e26bc58a9c55ce531c6d))
