@@ -45,6 +45,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           url=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url)
+          # The API answers http:// while HTTPS is not enforced, but Pages
+          # serves https:// as well, which link previews want.
+          case $url in
+            http://*)
+              echo "::notice::GitHub Pages gives $url; using https://."
+              url="https://${url#http://}"
+              ;;
+          esac
           if [[ ! $url =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?$ ]]; then
             echo "::error::Unexpected GitHub Pages address: $url"
             exit 1
